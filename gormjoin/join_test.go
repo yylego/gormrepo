@@ -39,9 +39,24 @@ func TestMain(m *testing.M) {
 	// student-1 has a math score, student-2 has none
 	// student-1 有一条数学成绩，student-2 没有成绩
 	must.Done(db.AutoMigrate(&models.Student{}, &models.Score{}, &models.Course{}))
-	must.Done(db.Create([]*models.Student{{ID: 1, Name: "student-1"}, {ID: 2, Name: "student-2"}}).Error)
-	must.Done(db.Create([]*models.Score{{ID: 1, StudentID: 1, Subject: "math", Points: 90}}).Error)
-	must.Done(db.Create([]*models.Course{{ID: 1, Subject: "math", CoachName: "coach-a"}}).Error)
+	must.Done(db.Create([]*models.Student{{
+		ID:   1,
+		Name: "student-1",
+	}, {
+		ID:   2,
+		Name: "student-2",
+	}}).Error)
+	must.Done(db.Create([]*models.Score{{
+		ID:        1,
+		StudentID: 1,
+		Subject:   "math",
+		Points:    90,
+	}}).Error)
+	must.Done(db.Create([]*models.Course{{
+		ID:        1,
+		Subject:   "math",
+		CoachName: "coach-a",
+	}}).Error)
 
 	caseDB = db
 	m.Run()
@@ -76,8 +91,14 @@ func TestLeftJoin(t *testing.T) {
 			})).
 			Scan(&rows).Error)
 		require.Equal(t, []models.StudentScore{
-			{StudentName: "student-1", Subject: "math", Points: 90},
-			{StudentName: "student-2"}, // LEFT JOIN keeps the student with no score
+			{
+				StudentName: "student-1",
+				Subject:     "math",
+				Points:      90,
+			},
+			{
+				StudentName: "student-2",
+			}, // LEFT JOIN keeps the student with no score
 		}, rows)
 	})
 
@@ -111,7 +132,11 @@ func TestLeftJoin(t *testing.T) {
 			).
 			Scan(&rows).Error)
 		require.Equal(t, []models.StudentScore{
-			{StudentName: "student-1", Subject: "math", Points: 90},
+			{
+				StudentName: "student-1",
+				Subject:     "math",
+				Points:      90,
+			},
 		}, rows)
 	})
 }
@@ -151,8 +176,15 @@ func TestLeftJoin_ThreeTables(t *testing.T) {
 		})).
 		Scan(&rows).Error)
 	require.Equal(t, []models.StudentCourse{
-		{StudentName: "student-1", Subject: "math", Points: 90, CoachName: "coach-a"},
-		{StudentName: "student-2"}, // LEFT JOIN keeps the student with no score
+		{
+			StudentName: "student-1",
+			Subject:     "math",
+			Points:      90,
+			CoachName:   "coach-a",
+		},
+		{
+			StudentName: "student-2",
+		}, // LEFT JOIN keeps the student with no score
 	}, rows)
 }
 
@@ -180,7 +212,11 @@ func TestInnerJoin(t *testing.T) {
 		})).
 		Scan(&rows).Error)
 	require.Equal(t, []models.StudentScore{
-		{StudentName: "student-1", Subject: "math", Points: 90}, // INNER JOIN leaves out the student with no score
+		{
+			StudentName: "student-1",
+			Subject:     "math",
+			Points:      90,
+		}, // INNER JOIN leaves out the student with no score
 	}, rows)
 }
 
@@ -204,8 +240,16 @@ func TestCrossJoin(t *testing.T) {
 		})).
 		Scan(&rows).Error)
 	require.Equal(t, []models.StudentCourse{
-		{StudentName: "student-1", Subject: "math", CoachName: "coach-a"},
-		{StudentName: "student-2", Subject: "math", CoachName: "coach-a"},
+		{
+			StudentName: "student-1",
+			Subject:     "math",
+			CoachName:   "coach-a",
+		},
+		{
+			StudentName: "student-2",
+			Subject:     "math",
+			CoachName:   "coach-a",
+		},
 	}, rows)
 }
 

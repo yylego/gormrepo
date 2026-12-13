@@ -36,9 +36,18 @@ func newCaseDB(t *testing.T) *gorm.DB {
 
 	done.Done(db.AutoMigrate(&models.Student{}))
 	done.Done(db.Create([]*models.Student{
-		{Name: "Alice", Grade: "grade-1"},
-		{Name: "Bob", Grade: "grade-1"},
-		{Name: "Chloe", Grade: "grade-2"},
+		{
+			Name:  "Alice",
+			Grade: "grade-1",
+		},
+		{
+			Name:  "Bob",
+			Grade: "grade-1",
+		},
+		{
+			Name:  "Chloe",
+			Grade: "grade-2",
+		},
 	}).Error)
 	return db
 }

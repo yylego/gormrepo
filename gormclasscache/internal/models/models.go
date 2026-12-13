@@ -8,8 +8,8 @@ type Account struct {
 	Password string // Password hash of the account // 密码哈希
 }
 
-// TableName gives the table name, the cache uses it as the index of the columns
-// TableName 返回表名，缓存用它作为键
+// TableName gives the table name, the cache test has a second struct on this same table
+// TableName 返回表名，缓存测试里还有另一个模型用同一张表
 func (*Account) TableName() string {
 	return "accounts"
 }

@@ -40,10 +40,12 @@ func (repo *BaseRepo[MOD, CLS]) NewOrderingScope(ordering func(cls CLS) gormcnm.
 }
 
 // Pagination defines parameters enabling paginated queries
-// Contains limit (max records) and offset (records to skip)
+// Limit must be positive or -1 (no limit). Offset must be nonnegative.
+// On MySQL set a positive Limit when Offset is above 0, since MySQL takes no OFFSET without LIMIT
 //
 // Pagination 定义分页查询参数
-// 包含 limit（最大记录数）和 offset（跳过的记录数）
+// Limit 必须为正数或 -1（不限条数），Offset 必须为非负数。
+// 使用 MySQL 时，Offset 大于 0 就要给 Limit 填正数，因为 MySQL 不接受没有 LIMIT 的 OFFSET
 type Pagination struct {
 	Limit  int // Max records to retrieve // 最大检索记录数
 	Offset int // Records to skip // 跳过的记录数
@@ -68,7 +70,10 @@ func NewPagination(pageNum, pageSize int) (*Pagination, error) {
 	if pageNum-1 > math.MaxInt/pageSize {
 		return nil, errors.Errorf("page %d with page size %d gives an offset that does not fit in int", pageNum, pageSize)
 	}
-	return &Pagination{Limit: pageSize, Offset: (pageNum - 1) * pageSize}, nil
+	return &Pagination{
+		Limit:  pageSize,
+		Offset: (pageNum - 1) * pageSize,
+	}, nil
 }
 
 // PageCount counts the pages that the given record count makes at this page size, rounding up
@@ -86,11 +91,9 @@ func (p *Pagination) PageCount(count int64) int64 {
 	return (count-1)/size + 1
 }
 
-// validate returns an error on a nil Pagination, and on Limit 0, which GORM turns into LIMIT 0 and gives no rows
-// Limit -1 is fine, GORM takes it as no limit
+// validate checks that the page is present and its bounds are valid.
 //
-// validate 在 Pagination 为 nil，或 Limit 为 0 时返回错误：GORM 会把 0 变成 LIMIT 0，什么都查不到
-// Limit 为 -1 是合法的，GORM 当作不限条数
+// validate 检查分页参数是否存在且取值有效。
 func (p *Pagination) validate() error {
 	if p == nil {
 		return errors.New("pagination is missing")
@@ -98,19 +101,26 @@ func (p *Pagination) validate() error {
 	if p.Limit == 0 {
 		return errors.New("pagination limit is 0, which gives no rows, use -1 to get each row")
 	}
+	if p.Limit < -1 {
+		return errors.Errorf("pagination limit %d is below -1", p.Limit)
+	}
+	if p.Offset < 0 {
+		return errors.Errorf("pagination offset %d must be nonnegative", p.Offset)
+	}
 	return nil
 }
 
 // Scope creates a GORM scope function that applies pagination parameters
 // Returns a ScopeFunction that sets limit and offset during pagination
-// A missing Pagination and Limit 0 put an error on the db, the same check as in FindPage
+// An invalid page puts an error on the db, with the same checks as FindPage.
 //
 // Scope 创建应用分页参数的 GORM scope 函数
 // 返回在分页时设置 limit 和 offset 的 ScopeFunction
-// Pagination 没传或 Limit 为 0 时把错误放到 db 上，跟 FindPage 是同一个检查
+// 分页参数无效时把错误放到 db 上，检查方式和 FindPage 相同。
 func (p *Pagination) Scope() ScopeFunction {
 	return func(db *gorm.DB) *gorm.DB {
 		if err := p.validate(); err != nil {
+			db = db.Session(&gorm.Session{}) // The db passed in stays usable // 传进来的 db 不受影响，还能接着用
 			_ = db.AddError(err)
 			return db
 		}

@@ -43,9 +43,21 @@ func TestRepo_BuildColumns(t *testing.T) {
 
 	done.Done(db.AutoMigrate(&models.Student{}))
 
-	must.Done(db.Save(&models.Student{ID: 0, Name: "A", Rank: 100}).Error)
-	must.Done(db.Save(&models.Student{ID: 0, Name: "B", Rank: 85}).Error)
-	must.Done(db.Save(&models.Student{ID: 0, Name: "C", Rank: 90}).Error)
+	must.Done(db.Save(&models.Student{
+		ID:   0,
+		Name: "A",
+		Rank: 100,
+	}).Error)
+	must.Done(db.Save(&models.Student{
+		ID:   0,
+		Name: "B",
+		Rank: 85,
+	}).Error)
+	must.Done(db.Save(&models.Student{
+		ID:   0,
+		Name: "C",
+		Rank: 90,
+	}).Error)
 
 	repo := gormtablerepo.NewRepo(gormclass.UseTable(&models.Student{}))
 	var result models.StudentScore

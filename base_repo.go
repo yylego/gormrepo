@@ -54,7 +54,7 @@ func (repo *BaseRepo[MOD, CLS]) Gorm(db *gorm.DB) *GormWrap[MOD, CLS] {
 }
 
 // With creates a GormRepo instance with context attached to database connection
-// Combines context setting and GormRepo creation in one call
+// Creates GormRepo with the context attached in one step
 //
 // With 创建带有上下文附加到数据库连接的 GormRepo 实例
 // 在一次调用中组合上下文设置和 GormRepo 创建
@@ -63,7 +63,7 @@ func (repo *BaseRepo[MOD, CLS]) With(ctx context.Context, db *gorm.DB) *GormRepo
 }
 
 // Wrap creates a GormWrap instance with context attached to database connection
-// Combines context setting and GormWrap creation in one call
+// Creates GormWrap and attaches the context in one step
 //
 // Wrap 创建带有上下文附加到数据库连接的 GormWrap 实例
 // 在一次调用中组合上下文设置和 GormWrap 创建

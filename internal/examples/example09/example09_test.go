@@ -53,15 +53,47 @@ func TestMain(m *testing.M) {
 	// Alice has two scores, Bob has one, Chloe has none
 	// Alice 有两条成绩，Bob 有一条，Chloe 没有成绩
 	done.Done(db.AutoMigrate(&models.Student{}, &models.Score{}, &models.Course{}))
-	done.Done(db.Create([]*models.Student{{ID: 1, Name: "Alice"}, {ID: 2, Name: "Bob"}, {ID: 3, Name: "Chloe"}}).Error)
+	done.Done(db.Create([]*models.Student{{
+		ID:   1,
+		Name: "Alice",
+	}, {
+		ID:   2,
+		Name: "Bob",
+	}, {
+		ID:   3,
+		Name: "Chloe",
+	}}).Error)
 	done.Done(db.Create([]*models.Score{
-		{ID: 1, StudentID: 1, Subject: "math", Points: 90},
-		{ID: 2, StudentID: 1, Subject: "music", Points: 60},
-		{ID: 3, StudentID: 2, Subject: "math", Points: 70},
+		{
+			ID:        1,
+			StudentID: 1,
+			Subject:   "math",
+			Points:    90,
+		},
+		{
+			ID:        2,
+			StudentID: 1,
+			Subject:   "music",
+			Points:    60,
+		},
+		{
+			ID:        3,
+			StudentID: 2,
+			Subject:   "math",
+			Points:    70,
+		},
 	}).Error)
 	done.Done(db.Create([]*models.Course{
-		{ID: 1, Subject: "math", CoachName: "Coach Wang"},
-		{ID: 2, Subject: "music", CoachName: "Coach Li"},
+		{
+			ID:        1,
+			Subject:   "math",
+			CoachName: "Coach Wang",
+		},
+		{
+			ID:        2,
+			Subject:   "music",
+			CoachName: "Coach Li",
+		},
 	}).Error)
 
 	caseDB = db
@@ -101,10 +133,24 @@ func TestJoinTwoTables(t *testing.T) {
 		Scopes(sortStudentScore...).
 		Scan(&rows).Error)
 	require.Equal(t, []models.StudentScore{
-		{StudentName: "Alice", Subject: "math", Points: 90},
-		{StudentName: "Alice", Subject: "music", Points: 60},
-		{StudentName: "Bob", Subject: "math", Points: 70},
-		{StudentName: "Chloe"}, // LEFT JOIN keeps the student with no score
+		{
+			StudentName: "Alice",
+			Subject:     "math",
+			Points:      90,
+		},
+		{
+			StudentName: "Alice",
+			Subject:     "music",
+			Points:      60,
+		},
+		{
+			StudentName: "Bob",
+			Subject:     "math",
+			Points:      70,
+		},
+		{
+			StudentName: "Chloe",
+		}, // LEFT JOIN keeps the student with no score
 	}, rows)
 }
 
@@ -126,8 +172,16 @@ func TestJoinWhere(t *testing.T) {
 		Scopes(sortStudentScore...).
 		Scan(&rows).Error)
 	require.Equal(t, []models.StudentScore{
-		{StudentName: "Alice", Subject: "math", Points: 90},
-		{StudentName: "Bob", Subject: "math", Points: 70},
+		{
+			StudentName: "Alice",
+			Subject:     "math",
+			Points:      90,
+		},
+		{
+			StudentName: "Bob",
+			Subject:     "math",
+			Points:      70,
+		},
 	}, rows)
 }
 
@@ -170,9 +224,26 @@ func TestJoinThreeTables(t *testing.T) {
 		Scopes(sortStudentScore...).
 		Scan(&rows).Error)
 	require.Equal(t, []models.StudentCourse{
-		{StudentName: "Alice", Subject: "math", Points: 90, CoachName: "Coach Wang"},
-		{StudentName: "Alice", Subject: "music", Points: 60, CoachName: "Coach Li"},
-		{StudentName: "Bob", Subject: "math", Points: 70, CoachName: "Coach Wang"},
-		{StudentName: "Chloe"},
+		{
+			StudentName: "Alice",
+			Subject:     "math",
+			Points:      90,
+			CoachName:   "Coach Wang",
+		},
+		{
+			StudentName: "Alice",
+			Subject:     "music",
+			Points:      60,
+			CoachName:   "Coach Li",
+		},
+		{
+			StudentName: "Bob",
+			Subject:     "math",
+			Points:      70,
+			CoachName:   "Coach Wang",
+		},
+		{
+			StudentName: "Chloe",
+		},
 	}, rows)
 }

@@ -36,10 +36,28 @@ func TestMain(m *testing.M) {
 	coach := "Coach Wang"
 	done.Done(db.AutoMigrate(&models.Student{}))
 	done.Done(db.Create([]*models.Student{
-		{Name: "Alice", Age: 18, Grade: "grade-1", Coach: &coach},
-		{Name: "Bob", Age: 19, Grade: "grade-1"},
-		{Name: "Chloe", Age: 20, Grade: "grade-2", Coach: &coach},
-		{Name: "David", Age: 21, Grade: "grade-2"},
+		{
+			Name:  "Alice",
+			Age:   18,
+			Grade: "grade-1",
+			Coach: &coach,
+		},
+		{
+			Name:  "Bob",
+			Age:   19,
+			Grade: "grade-1",
+		},
+		{
+			Name:  "Chloe",
+			Age:   20,
+			Grade: "grade-2",
+			Coach: &coach,
+		},
+		{
+			Name:  "David",
+			Age:   21,
+			Grade: "grade-2",
+		},
 	}).Error)
 
 	caseDB = db

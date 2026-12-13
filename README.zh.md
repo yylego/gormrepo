@@ -160,10 +160,17 @@ accounts, err := repo.With(ctx, db).FindPage(
     func(cls *AccountColumns) gormcnm.Ordering {
         return cls.ID.Ob("DESC")
     },
-    &gormrepo.Pagination{Limit: 10, Offset: 0},
+    &gormrepo.Pagination{
+        Limit:  10,
+        Offset: 0,
+    },
 )
 
-// gormrepo - FindPageAndCount
+// gormrepo - FindPageAndCount（每页 20 条，第 3 页偏移 40 条）
+page, err := gormrepo.NewPagination(3, 20)
+if err != nil {
+    return err
+}
 accounts, count, err := repo.With(ctx, db).FindPageAndCount(
     func(db *gorm.DB, cls *AccountColumns) *gorm.DB {
         return db.Where(cls.Age.Between(18, 65))
@@ -171,12 +178,11 @@ accounts, count, err := repo.With(ctx, db).FindPageAndCount(
     func(cls *AccountColumns) gormcnm.Ordering {
         return cls.ID.Ob("DESC")
     },
-    &gormrepo.Pagination{Limit: 10, Offset: 0},
+    page,
 )
-
-// gormrepo - NewPagination（用从 1 开始的页码和每页条数构造；每页 20 条的第 3 页是 Limit 20、Offset 40）
-page, err := gormrepo.NewPagination(3, 20)
-accounts, count, err := repo.With(ctx, db).FindPageAndCount(where, ordering, page)
+if err != nil {
+    return err
+}
 pageCount := page.PageCount(count) // 41 条记录是 3 页
 
 // gormrepo - FindC（分页写成自定义回调，同时返回不分页时的总数）
@@ -203,11 +209,14 @@ exist, err := repo.With(ctx, db).Exist(func(db *gorm.DB, cls *AccountColumns) *g
 })
 
 // gormrepo - Pluck（取一列的值，结果类型由列决定：这里是 []string）
-names, err := repo.With(ctx, db).Pluck(func(db *gorm.DB, cls *AccountColumns) *gorm.DB {
-    return db.Where(cls.Age.Gte(18))
-}, func(cls *AccountColumns) gormcnm.ColumnName[string] {
-    return cls.Username
-})
+names, err := repo.With(ctx, db).Pluck(
+    func(db *gorm.DB, cls *AccountColumns) *gorm.DB {
+        return db.Where(cls.Age.Gte(18))
+    },
+    func(cls *AccountColumns) gormcnm.ColumnName[string] {
+        return cls.Username
+    },
+)
 
 // 结果行，不是表：跟模型放在一起，同样生成列
 type AccountInfo struct {
@@ -289,40 +298,57 @@ accounts, err := repo.With(ctx, db).Find(func(db *gorm.DB, cls *AccountColumns) 
 
 #### 查询操作
 
-| 方法               | 参数                                                  | 返回值                   | 描述                             |
-| ------------------ | ----------------------------------------------------- | ------------------------ | -------------------------------- |
-| `First`            | `where func(db *gorm.DB, cls CLS) *gorm.DB`           | `*MOD, error`            | 查询第一个匹配记录               |
-| `FirstE`           | `where func(db *gorm.DB, cls CLS) *gorm.DB`           | `*MOD, *ErrorOrNotExist` | 查询首条或返回不存在标识         |
-| `Find`             | `where func(db *gorm.DB, cls CLS) *gorm.DB`           | `[]*MOD, error`          | 查询所有匹配记录                 |
-| `FindAll`          | (无)                                                  | `[]*MOD, error`          | 查全部记录                       |
-| `FindN`            | `where, ordering, size`                               | `[]*MOD, error`          | 取前 N 条匹配记录                |
-| `FindO`            | `where, ordering`                                     | `[]*MOD, error`          | 带排序查询所有匹配记录           |
-| `FindC`            | `where, ordering, paging`                             | `[]*MOD, int64, error`   | 自定义分页回调，带总数           |
-| `FindPage`         | `where, ordering, pagination`                         | `[]*MOD, error`          | 分页查询                         |
-| `FindPageAndCount` | `where, ordering, pagination`                         | `[]*MOD, int64, error`   | 分页查询带总数                   |
-| `Count`            | `where func(db *gorm.DB, cls CLS) *gorm.DB`           | `int64, error`           | 统计匹配记录数                   |
-| `Exist`            | `where func(db *gorm.DB, cls CLS) *gorm.DB`           | `bool, error`            | 检查记录是否存在                 |
-| `Pluck[T]`         | `where, column`                                       | `[]T, error`             | 取某一列的值                     |
-| `Scan[T]`          | `where func(db *gorm.DB, cls CLS) *gorm.DB`           | `[]T, error`             | 结果行扫描到结构体 T             |
-| `ScanList[RES]`    | `where func(db *gorm.DB, cls CLS, res CLSR) *gorm.DB` | `[]RES, error`           | 返回列表，回调提供结果列         |
-| `ScanItem[RES]`    | `where func(db *gorm.DB, cls CLS, res CLSR) *gorm.DB` | `RES, error`             | 返回恰好一条结果，回调提供结果列 |
-| `ScanOne[T]`       | `where func(db *gorm.DB, cls CLS) *gorm.DB`           | `T, error`               | 查一个值，不是一行就报错         |
+| 方法               | 参数                                                  | 返回值                   | 描述                                                                            |
+| ------------------ | ----------------------------------------------------- | ------------------------ | ------------------------------------------------------------------------------- |
+| `First`            | `where func(db *gorm.DB, cls CLS) *gorm.DB`           | `*MOD, error`            | 查询第一个匹配记录                                                              |
+| `FirstE`           | `where func(db *gorm.DB, cls CLS) *gorm.DB`           | `*MOD, *ErrorOrNotExist` | 查询首条或返回不存在标识                                                        |
+| `Find`             | `where func(db *gorm.DB, cls CLS) *gorm.DB`           | `[]*MOD, error`          | 查询所有匹配记录                                                                |
+| `FindAll`          | (无)                                                  | `[]*MOD, error`          | 查全部记录                                                                      |
+| `FindN`            | `where, ordering, size`                               | `[]*MOD, error`          | 取前 N 条匹配记录。条数为零时返回空切片，为 -1 时不限条数，小于 -1 时返回错误。 |
+| `FindO`            | `where, ordering`                                     | `[]*MOD, error`          | 带排序查询所有匹配记录                                                          |
+| `FindC`            | `where, ordering, paging`                             | `[]*MOD, int64, error`   | 自定义分页回调，带总数                                                          |
+| `FindPage`         | `where, ordering, pagination`                         | `[]*MOD, error`          | 分页查询                                                                        |
+| `FindPageAndCount` | `where, ordering, pagination`                         | `[]*MOD, int64, error`   | 分页查询带总数                                                                  |
+| `Count`            | `where func(db *gorm.DB, cls CLS) *gorm.DB`           | `int64, error`           | 统计匹配的记录数，跟 GORM 的 `Count` 一样：只选一列时，该列为 `NULL` 的行不计数 |
+| `Exist`            | `where func(db *gorm.DB, cls CLS) *gorm.DB`           | `bool, error`            | 检查是否有结果行，保留 `SELECT` 和 `HAVING`                                     |
+| `Pluck[T]`         | `where, column`                                       | `[]T, error`             | 取某一列的值                                                                    |
+| `Scan[T]`          | `where func(db *gorm.DB, cls CLS) *gorm.DB`           | `[]T, error`             | 结果行扫描到结构体 T                                                            |
+| `ScanList[RES]`    | `where func(db *gorm.DB, cls CLS, res CLSR) *gorm.DB` | `[]RES, error`           | 返回列表，回调提供结果列                                                        |
+| `ScanItem[RES]`    | `where func(db *gorm.DB, cls CLS, res CLSR) *gorm.DB` | `RES, error`             | 返回恰好一条结果，回调提供结果列                                                |
+| `ScanOne[T]`       | `where func(db *gorm.DB, cls CLS) *gorm.DB`           | `T, error`               | 查一个值，不是一行就报错                                                        |
 
-`ScanList` 和 `ScanItem` 都是 `GormRepo` 的方法，结果类型需要列定义（例如 `AgeCountColumns`），可以通过 gormcngen 生成。`ScanItem` 遇到零行或多行都会报错，不会自动取第一行。`Scan` 和 `ScanOne` 不要求结果类型具有列定义。
+`ScanList` 和 `ScanItem` 都是 `GormRepo` 的方法，结果类型需要列定义（例如 `AgeCountColumns`），可以通过 gormcngen 生成。`ScanItem` 遇到零行或多行都会报错。`Scan` 和 `ScanOne` 可以直接使用没有列定义的结果类型。
 
 排序的传法：取前 N 条或分页的方法（`FindN`、`FindPage`、`FindPageAndCount`、`FindC`）都把排序作为必填参数，因为不排序的话，前 N 条是哪几条数据库不保证，翻页时数据也可能重复或漏掉。普通分页用 `FindPageAndCount`；分页部分要写逻辑时用 `FindC`（例如只有传了页码才分页），它的分页回调拿到已经带上条件和排序的 `*gorm.DB`，在上面加 `Limit` / `Offset`。`FindO` 是带排序的 `Find`。其余方法跟原生 GORM 一样，要排序就在 where 回调里写 `db.Order(cls.Age.Desc())`。
+
+`FindC` 也支持通过 `db.Scopes` 分页。总数是 where 回调查出的行数，不包含分页回调，所以筛选条件都写在 where 回调里。`Limit` / `Offset` 写在分页回调里，不要写进 where 回调，否则总数也会跟着变少。普通 `SELECT` 按符合条件的记录计数，即使所选列含有 `NULL`。有 `GROUP BY` 或 `DISTINCT` 时保留所选表达式，统计查询结果的行数。`Pagination.Limit` 用正数指定条数，或用 `-1` 取消限制。`Pagination.Offset` 必须为非负数。MySQL 不接受没有 `LIMIT` 的 `OFFSET`，所以使用 MySQL 时，`Offset` 大于 0 就要给 `Limit` 填正数。
 
 #### 5. 创建记录
 
 ```go
 // 经典 GORM
-err := db.Create(&Account{Username: "bob", Nickname: "Bob", Age: 25}).Error
+err := db.Create(&Account{
+    Username: "bob",
+    Nickname: "Bob",
+    Age:      25,
+}).Error
 
 // gormrepo
-err := repo.With(ctx, db).Create(&Account{Username: "bob", Nickname: "Bob", Age: 25})
+err := repo.With(ctx, db).Create(&Account{
+    Username: "bob",
+    Nickname: "Bob",
+    Age:      25,
+})
 
 // gormrepo - Creates（传切片的地址，跟 GORM 的 db.Create(&accounts) 一样）
-accounts := []*Account{{Username: "chloe"}, {Username: "david"}}
+accounts := []*Account{
+    {
+        Username: "chloe",
+    },
+    {
+        Username: "david",
+    },
+}
 err := repo.With(ctx, db).Creates(&accounts)
 
 // gormrepo - CreateInBatches（插入很多条，每条 SQL 插 batchSize 条）
@@ -331,15 +357,17 @@ err := repo.With(ctx, db).CreateInBatches(accounts, 100)
 
 #### 创建操作
 
-| 方法              | 参数                     | 返回值  | 描述               |
-| ----------------- | ------------------------ | ------- | ------------------ |
-| `Create`          | `one *MOD`               | `error` | 创建新记录         |
-| `Creates`         | `ones *[]*MOD`           | `error` | 批量创建记录       |
-| `CreateInBatches` | `ones []*MOD, batchSize` | `error` | 分批创建记录       |
-| `Save`            | `one *MOD`               | `error` | 插入或更新记录     |
-| `Saves`           | `ones *[]*MOD`           | `error` | 批量插入或更新记录 |
+| 方法              | 参数                     | 返回值  | 描述                             |
+| ----------------- | ------------------------ | ------- | -------------------------------- |
+| `Create`          | `one *MOD`               | `error` | 创建新记录                       |
+| `Creates`         | `ones *[]*MOD`           | `error` | 批量创建记录                     |
+| `CreateInBatches` | `ones []*MOD, batchSize` | `error` | 分批创建记录，每批条数必须大于零 |
+| `Save`            | `one *MOD`               | `error` | 插入或更新记录                   |
+| `Saves`           | `ones *[]*MOD`           | `error` | 批量插入或更新记录               |
 
-`Creates` 和 `Saves` 传的是切片的地址：搭配 `clause.Returning{}` 时 GORM 会把切片改写成数据库返回的记录，例如再配上 `OnConflict{DoNothing: true}`，切片就缩成实际插入的那几条。`CreateInBatches` 传切片本身，长度不变，要拿到实际插入的记录请用 `Creates`。
+`Creates` 和 `Saves` 传的是切片的地址：搭配 `clause.Returning{}` 时 GORM 会把切片改写成数据库返回的记录，例如再配上 `OnConflict{DoNothing: true}`，切片就缩成实际插入的那几条。`CreateInBatches` 传切片本身，长度不变；同样搭配这两个子句时，切片里可能有重复的记录，不要再读它，要拿到实际插入的记录请用 `Creates`。
+
+`Save` 沿用 GORM 的插入或更新语义。未显式指定 `Select` 时，更新成功但影响零行，GORM 会尝试插入并处理主键冲突。这一步可能更新原条件范围外的记录。需要同时按主键和附加条件更新时，用 `UpdatesC`。
 
 #### 6. 更新记录
 
@@ -381,14 +409,23 @@ err := repo.With(ctx, db).UpdatesM(
 )
 
 // gormrepo - UpdatesO (通过主键)
-account := &Account{Model: gorm.Model{ID: 1}}
+account := &Account{
+    Model: gorm.Model{
+        ID: 1,
+    },
+}
 err := repo.With(ctx, db).UpdatesO(account, func(cls *AccountColumns) gormcnm.ColumnValueMap {
     return cls.Kw(cls.Age.Kv(26))
 })
 
 // gormrepo - UpdatesC (组合条件)
-account := &Account{Model: gorm.Model{ID: 1}}
-err := repo.With(ctx, db).UpdatesC(account,
+account := &Account{
+    Model: gorm.Model{
+        ID: 1,
+    },
+}
+err := repo.With(ctx, db).UpdatesC(
+    account,
     func(db *gorm.DB, cls *AccountColumns) *gorm.DB {
         return db.Where(cls.Age.Lt(30))
     },
@@ -400,13 +437,13 @@ err := repo.With(ctx, db).UpdatesC(account,
 
 #### 更新操作
 
-| 方法       | 参数                       | 返回值  | 描述                             |
-| ---------- | -------------------------- | ------- | -------------------------------- |
-| `Update`   | `where, newValue`          | `error` | 更新单个字段                     |
-| `Updates`  | `where, newValues`         | `error` | 更新多个字段                     |
-| `UpdatesM` | `where, newValues`         | `error` | 使用 ColumnValueMap 更新 (M=Map) |
-| `UpdatesO` | `object, newValues`        | `error` | 通过主键更新 (O=Object)          |
-| `UpdatesC` | `object, where, newValues` | `error` | 组合条件更新 (C=Combined)        |
+| 方法       | 参数                       | 返回值  | 描述                              |
+| ---------- | -------------------------- | ------- | --------------------------------- |
+| `Update`   | `where, newValue`          | `error` | 更新单个字段                      |
+| `Updates`  | `where, newValues`         | `error` | 更新多个字段                      |
+| `UpdatesM` | `where, newValues`         | `error` | 使用 ColumnValueMap 更新 (M=Map)  |
+| `UpdatesO` | `object, newValues`        | `error` | 通过主键更新 (O=Object)           |
+| `UpdatesC` | `object, where, newValues` | `error` | 按主键加附加条件更新 (C=Combined) |
 
 #### 7. 删除记录
 
@@ -415,7 +452,11 @@ err := repo.With(ctx, db).UpdatesC(account,
 err := db.Where("id = ?", 1).Delete(&Account{}).Error
 
 // gormrepo - Delete (通过实例)
-account := &Account{Model: gorm.Model{ID: 1}}
+account := &Account{
+    Model: gorm.Model{
+        ID: 1,
+    },
+}
 err := repo.With(ctx, db).Delete(account)
 
 // gormrepo - DeleteW (通过条件)
@@ -424,7 +465,11 @@ err := repo.With(ctx, db).DeleteW(func(db *gorm.DB, cls *AccountColumns) *gorm.D
 })
 
 // gormrepo - DeleteM (实例 + 条件)
-account := &Account{Model: gorm.Model{ID: 1}}
+account := &Account{
+    Model: gorm.Model{
+        ID: 1,
+    },
+}
 err := repo.With(ctx, db).DeleteM(account, func(db *gorm.DB, cls *AccountColumns) *gorm.DB {
     return db.Where(cls.Age.Lt(30))
 })
@@ -432,15 +477,21 @@ err := repo.With(ctx, db).DeleteM(account, func(db *gorm.DB, cls *AccountColumns
 
 #### 删除操作
 
-| 方法      | 参数                                                  | 返回值  | 描述               |
-| --------- | ----------------------------------------------------- | ------- | ------------------ |
-| `Delete`  | `one *MOD`                                            | `error` | 通过实例删除记录   |
-| `DeleteW` | `where func(db *gorm.DB, cls CLS) *gorm.DB`           | `error` | 通过条件删除记录   |
-| `DeleteM` | `one *MOD, where func(db *gorm.DB, cls CLS) *gorm.DB` | `error` | 实例加条件删除记录 |
+| 方法      | 参数                                                  | 返回值  | 描述                     |
+| --------- | ----------------------------------------------------- | ------- | ------------------------ |
+| `Delete`  | `one *MOD`                                            | `error` | 通过主键删除记录         |
+| `DeleteW` | `where func(db *gorm.DB, cls CLS) *gorm.DB`           | `error` | 通过条件删除记录         |
+| `DeleteM` | `one *MOD, where func(db *gorm.DB, cls CLS) *gorm.DB` | `error` | 按主键加附加条件删除记录 |
+
+`UpdatesO`、`UpdatesC`、`Delete`、`DeleteM` 靠主键定位一条记录，执行 SQL 前会先检查。主键为零值时返回 `gorm.ErrPrimaryKeyRequired`，因为 GORM 会把它从 WHERE 里去掉，剩下的条件会匹配到更多行。联合主键时，更新要求每个字段都填，删除只要求至少填一个：GORM 删除时带着整组主键去找，零值也算在内。要更新主键里带零值的行，用 `Updates`，在 `where` 里写全主键的各列。
+
+在 `UpdatesC` 和 `DeleteM` 里写“或者”条件，推荐用 gormcnm 的 `Qx`：`db.Scopes(cls.Username.Qx("=?", "a").OR(cls.Username.Qx("=?", "b")).Scope())`。`OR` 会自动加括号，而且 `cls` 的字段名写错、值的类型不对，编译时就能发现。如果写成 `db.Where(a).Or(b)`，GORM 追加主键时不会加括号，SQL 变成 `a OR b AND id = 1`，符合 `a` 的每一行都会被改掉。
+
+在 GORM 默认设置下，`DeleteW` 缺少筛选条件时会返回 `gorm.ErrMissingWhereClause`，调用 `Unscoped()` 也一样。GORM 的 `AllowGlobalUpdate` 选项允许无条件删除。
 
 #### 8. 自定义操作
 
-遇到未涵盖的操作，使用 `Invoke`（整条 GORM 链都写在回调里）或 `Where`（返回带上条件的 `*gorm.DB`）。这两个方法拿到的 `*gorm.DB` 没有设置 `Model`，链的末尾是 `Update` / `Updates` / `Count` / `Pluck` 这类需要知道表的操作时，先调用 `Modeled()`（等同于 `db.Model(&Account{})`）：
+遇到未涵盖的操作，使用 `Invoke`（整条 GORM 链都写在回调里）或 `Where`（返回带上条件的 `*gorm.DB`）。这两个方法拿到的 `*gorm.DB` 没有设置 `Model`，链的末尾是 `Update` / `Updates` / `Count` / `Pluck` 这类需要知道表的操作，或者要把 `*gorm.DB` 当子查询放进 `IN (?)` 时，先调用 `Modeled()`（等同于 `db.Model(&Account{})`）：
 
 ```go
 // Invoke - 批量更新
@@ -468,6 +519,14 @@ var count int64
 err := repo.With(ctx, db).Modeled().Where(func(db *gorm.DB, cls *AccountColumns) *gorm.DB {
     return db.Where(cls.Age.Gte(18))
 }).Count(&count).Error
+
+// Where - 放进 IN (?) 的子查询
+adultUsernames := repo.With(ctx, db).Modeled().Where(func(db *gorm.DB, cls *AccountColumns) *gorm.DB {
+    return db.Select(cls.Username.Name()).Where(cls.Age.Gte(18))
+})
+accounts, err := repo.With(ctx, db).Find(func(db *gorm.DB, cls *AccountColumns) *gorm.DB {
+    return db.Where(cls.Username.Name()+" IN (?)", adultUsernames)
+})
 ```
 
 #### 调用操作
@@ -483,31 +542,52 @@ err := repo.With(ctx, db).Modeled().Where(func(db *gorm.DB, cls *AccountColumns)
 使用 `Clauses` 或 `Clause` 实现 upsert（冲突时插入或更新）：
 
 ```go
-account := &Account{Username: "alice", Nickname: "Alice"}
+account := &Account{
+    Username: "alice",
+    Nickname: "Alice",
+}
 
 // Clauses - 直接传入 clause.Expression
 cls := account.Columns()
 err := repo.With(ctx, db).Clauses(clause.OnConflict{
-    Columns:   []clause.Column{{Name: cls.Username.Name()}},
+    Columns: []clause.Column{
+        {
+            Name: cls.Username.Name(),
+        },
+    },
     DoUpdates: clause.AssignmentColumns([]string{cls.Nickname.Name()}),
 }).Create(account)
 
 // Clause - 类型安全，使用列定义构建
 err := repo.With(ctx, db).Clause(func(cls *AccountColumns) clause.Expression {
     return clause.OnConflict{
-        Columns:   []clause.Column{{Name: cls.Username.Name()}},
+        Columns: []clause.Column{
+            {
+                Name: cls.Username.Name(),
+            },
+        },
         DoUpdates: clause.AssignmentColumns([]string{cls.Nickname.Name()}),
     }
 }).Create(account)
 
 // 批量 upsert，使用 Clause + Creates
 accounts := []*Account{
-    {Username: "user1", Nickname: "nick1"},
-    {Username: "user2", Nickname: "nick2"},
+    {
+        Username: "user1",
+        Nickname: "nick1",
+    },
+    {
+        Username: "user2",
+        Nickname: "nick2",
+    },
 }
 err := repo.With(ctx, db).Clause(func(cls *AccountColumns) clause.Expression {
     return clause.OnConflict{
-        Columns:   []clause.Column{{Name: cls.Username.Name()}},
+        Columns: []clause.Column{
+            {
+                Name: cls.Username.Name(),
+            },
+        },
         DoUpdates: clause.AssignmentColumns([]string{cls.Nickname.Name()}),
     }
 }).Creates(&accounts)
@@ -599,7 +679,7 @@ err := db.Model(&Student{}).
 // LEFT JOIN scores ON scores.student_id=students.id WHERE scores.points>=60
 ```
 
-连三张表就是两段两表连接：每段的 `Stmt()` 各用一次 `Joins`，每段的 `Names` 用 `slices.Concat` 拼起来，见 [example09](internal/examples/example09)。软删除照 GORM 的规矩：GORM 通过 `db.Model` 给第一张表加，被连的表需要时自己写在连接条件里，例如 `score.DeletedAt.IsNull()`。[example10](internal/examples/example10) 对比了 gormjoin 和 GORM 的 `Preload`。
+连三张表就是两段两表连接：每段的 `Stmt()` 各用一次 `Joins`，每段的 `Names` 用 `slices.Concat` 拼起来，见 [example09](internal/examples/example09)。软删除照 GORM 的规矩：GORM 通过 `db.Model` 给第一张表加，被连的表需要时自己写在连接条件里，例如 `score.DeletedAt.IsNull()`。[example10](internal/examples/example10) 对比 gormjoin 和 GORM 的 `Preload`。
 
 | 函数 / 方法                            | 参数                                      | 返回       | 说明                       |
 | -------------------------------------- | ----------------------------------------- | ---------- | -------------------------- |
@@ -618,7 +698,7 @@ join := gormjoin.CrossJoin(studentRepo, scoreRepo)
 
 #### 13. GormWrap（返回 `*gorm.DB`）
 
-`repo.With(ctx, db)` / `repo.Repo(db)` 得到 `GormRepo`，方法返回 `(结果, error)`。`repo.Wrap(ctx, db)` / `repo.Gorm(db)` 得到 `GormWrap`：参数相同，每个方法跟 GORM 一样返回 `*gorm.DB`，可以直接读 `RowsAffected`；它的 `First` / `Find` 跟 GORM 一样传入 dest。`GormWrap` 只对应 GORM 自己的方法，额外的便利（`FindO`、`FindC`、`Count`、`Exist`、`Pluck`、`Scan...`）都在 `GormRepo` 上：
+`repo.With(ctx, db)` / `repo.Repo(db)` 得到 `GormRepo`，方法返回 `(结果, error)`。`repo.Wrap(ctx, db)` / `repo.Gorm(db)` 得到 `GormWrap`：参数相同，每个方法跟 GORM 一样返回 `*gorm.DB`，可以直接读 `RowsAffected`；它的 `First` / `Find` 跟 GORM 一样接收 dest 参数。两种仓储都保留传给构造入口的 `db` 上已有的条件，每次操作追加的条件只在该次操作生效。`GormWrap` 只对应 GORM 自己的方法，额外的便利（`FindO`、`FindC`、`Count`、`Exist`、`Pluck`、`Scan...`）都在 `GormRepo` 上：
 
 ```go
 res := repo.Wrap(ctx, db).Update(
@@ -632,21 +712,24 @@ res := repo.Wrap(ctx, db).Update(
 // res.Error, res.RowsAffected
 
 var accounts []*Account
-err := repo.Wrap(ctx, db).Find(func(db *gorm.DB, cls *AccountColumns) *gorm.DB {
-    return db.Where(cls.Age.Gte(18))
-}, &accounts).Error
+err := repo.Wrap(ctx, db).Find(
+    func(db *gorm.DB, cls *AccountColumns) *gorm.DB {
+        return db.Where(cls.Age.Gte(18))
+    },
+    &accounts,
+).Error
 ```
 
-| 方法                        | 所属                    | 返回值                    | 描述                    |
-| --------------------------- | ----------------------- | ------------------------- | ----------------------- |
-| `With(ctx, db)`             | `Repo`                  | `*GormRepo`               | 带上下文和 db 的 repo   |
-| `Repo(db)`                  | `Repo`                  | `*GormRepo`               | 带 db 的 repo           |
-| `Wrap(ctx, db)`             | `Repo`                  | `*GormWrap`               | 带上下文和 db 的 wrap   |
-| `Gorm(db)`                  | `Repo`                  | `*GormWrap`               | 带 db 的 wrap           |
-| `Gorm()` / `Repo()`         | `GormRepo` / `GormWrap` | `*GormWrap` / `*GormRepo` | 两种形态互转            |
-| `WithContext(ctx)`          | `GormRepo` / `GormWrap` | 类型不变                  | 设置上下文              |
-| `First(where, dest *MOD)`   | `GormWrap`              | `*gorm.DB`                | 第一条匹配记录写入 dest |
-| `Find(where, dest *[]*MOD)` | `GormWrap`              | `*gorm.DB`                | 匹配的记录写入 dest     |
+| 方法                        | 所属                    | 返回值                    | 描述                      |
+| --------------------------- | ----------------------- | ------------------------- | ------------------------- |
+| `With(ctx, db)`             | `Repo`                  | `*GormRepo`               | 带上下文和 db 的 repo     |
+| `Repo(db)`                  | `Repo`                  | `*GormRepo`               | 带 db 的 repo             |
+| `Wrap(ctx, db)`             | `Repo`                  | `*GormWrap`               | 带上下文和 db 的 wrap     |
+| `Gorm(db)`                  | `Repo`                  | `*GormWrap`               | 带 db 的 wrap             |
+| `Gorm()` / `Repo()`         | `GormRepo` / `GormWrap` | `*GormWrap` / `*GormRepo` | 两种形态互转              |
+| `WithContext(ctx)`          | `GormRepo` / `GormWrap` | 类型不变                  | 设置上下文                |
+| `First(where, dest *MOD)`   | `GormWrap`              | `*gorm.DB`                | 将第一条匹配记录写到 dest |
+| `Find(where, dest *[]*MOD)` | `GormWrap`              | `*gorm.DB`                | 将匹配的记录写到 dest     |
 
 ---
 
@@ -664,7 +747,7 @@ err := repo.Wrap(ctx, db).Find(func(db *gorm.DB, cls *AccountColumns) *gorm.DB {
 
 - **[gormcnm](https://github.com/yylego/gormcnm)** - GORM 基础层，提供类型安全的列操作和条件构建
 - **[gormcngen](https://github.com/yylego/gormcngen)** - 使用 AST 的代码生成引擎，支持类型安全的 GORM 操作
-- **[gormrepo](https://github.com/yylego/gormrepo)** - 仓储模式实现，遵循 GORM 最佳实践（本项目）
+- **[gormrepo](https://github.com/yylego/gormrepo)** - 仓储模式实现，遵循 GORM 最佳实践（当前项目）
 - **[gormmom](https://github.com/yylego/gormmom)** - 原生语言 GORM 标签生成引擎，支持智能列名
 - **[gormzhcn](https://github.com/yylego/gormzhcn)** - 完整的 GORM 中文编程接口
 

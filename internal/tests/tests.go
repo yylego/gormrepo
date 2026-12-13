@@ -13,7 +13,7 @@ import (
 )
 
 // NewDBRun runs a function with an in-mem SQLite database
-// Auto creates a temporary database connection and handles cleanup
+// Opens an in-mem database connection and closes it when run returns
 // NewDBRun 在内存数据库中运行函数，用于测试目的
 // 自动创建临时数据库连接并在函数执行后处理清理工作
 func NewDBRun(t *testing.T, run func(db *gorm.DB)) {

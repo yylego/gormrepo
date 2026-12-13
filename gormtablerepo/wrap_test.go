@@ -32,8 +32,16 @@ func TestRepo_Base(t *testing.T) {
 	defer rese.F0(rese.P1(db.DB()).Close)
 
 	done.Done(db.AutoMigrate(&models.Student{}))
-	must.Done(db.Save(&models.Student{ID: 0, Name: "A", Rank: 100}).Error)
-	must.Done(db.Save(&models.Student{ID: 0, Name: "B", Rank: 85}).Error)
+	must.Done(db.Save(&models.Student{
+		ID:   0,
+		Name: "A",
+		Rank: 100,
+	}).Error)
+	must.Done(db.Save(&models.Student{
+		ID:   0,
+		Name: "B",
+		Rank: 85,
+	}).Error)
 
 	// The scope from Base uses the table-prefixed columns, e.g. students.name
 	// Base 得到的 scope 用的是带表名前缀的列，例如 students.name
@@ -52,9 +60,21 @@ func TestRepo_Repo(t *testing.T) {
 
 	done.Done(db.AutoMigrate(&models.Student{}))
 
-	must.Done(db.Save(&models.Student{ID: 0, Name: "A", Rank: 100}).Error)
-	must.Done(db.Save(&models.Student{ID: 0, Name: "B", Rank: 85}).Error)
-	must.Done(db.Save(&models.Student{ID: 0, Name: "C", Rank: 90}).Error)
+	must.Done(db.Save(&models.Student{
+		ID:   0,
+		Name: "A",
+		Rank: 100,
+	}).Error)
+	must.Done(db.Save(&models.Student{
+		ID:   0,
+		Name: "B",
+		Rank: 85,
+	}).Error)
+	must.Done(db.Save(&models.Student{
+		ID:   0,
+		Name: "C",
+		Rank: 90,
+	}).Error)
 
 	repo := gormtablerepo.NewRepo(gormclass.UseTable(&models.Student{}))
 	students, count, err := repo.Repo(db).FindPageAndCount(func(db *gorm.DB, cls *models.StudentColumns) *gorm.DB {
@@ -81,9 +101,21 @@ func TestRepo_Gorm(t *testing.T) {
 
 	done.Done(db.AutoMigrate(&models.Student{}))
 
-	must.Done(db.Save(&models.Student{ID: 0, Name: "A", Rank: 100}).Error)
-	must.Done(db.Save(&models.Student{ID: 0, Name: "B", Rank: 85}).Error)
-	must.Done(db.Save(&models.Student{ID: 0, Name: "C", Rank: 90}).Error)
+	must.Done(db.Save(&models.Student{
+		ID:   0,
+		Name: "A",
+		Rank: 100,
+	}).Error)
+	must.Done(db.Save(&models.Student{
+		ID:   0,
+		Name: "B",
+		Rank: 85,
+	}).Error)
+	must.Done(db.Save(&models.Student{
+		ID:   0,
+		Name: "C",
+		Rank: 90,
+	}).Error)
 
 	repo := gormtablerepo.NewRepo(gormclass.UseTable(&models.Student{}))
 	var students []*models.Student

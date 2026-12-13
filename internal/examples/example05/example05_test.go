@@ -42,26 +42,50 @@ func TestCreate(t *testing.T) {
 
 	// Create fills the ID back into the object
 	// Create 会把 ID 回填到对象里
-	alice := &models.Student{Name: "Alice", Grade: "grade-1", Score: 90}
+	alice := &models.Student{
+		Name:  "Alice",
+		Grade: "grade-1",
+		Score: 90,
+	}
 	require.NoError(t, repo.Create(alice))
 	require.NotZero(t, alice.ID)
 
 	// Creates takes the address of the slice, as db.Create(&students) does in GORM, and fills the IDs back too
 	// Creates 传切片的地址，跟 GORM 的 db.Create(&students) 一样，同样会回填 ID
 	students := []*models.Student{
-		{Name: "Bob", Grade: "grade-1", Score: 75},
-		{Name: "Chloe", Grade: "grade-2", Score: 80},
+		{
+			Name:  "Bob",
+			Grade: "grade-1",
+			Score: 75,
+		},
+		{
+			Name:  "Chloe",
+			Grade: "grade-2",
+			Score: 80,
+		},
 	}
 	require.NoError(t, repo.Creates(&students))
 	require.NotZero(t, students[0].ID)
 	require.NotZero(t, students[1].ID)
 
 	// CreateInBatches inserts a batch of rows, batchSize rows each SQL
-	// CreateInBatches 批量插入，每条 SQL 插 batchSize 行
+	// CreateInBatches 批量插入记录，每条 SQL 插 batchSize 行
 	require.NoError(t, repo.CreateInBatches([]*models.Student{
-		{Name: "David", Grade: "grade-2", Score: 60},
-		{Name: "Eric", Grade: "grade-2", Score: 85},
-		{Name: "Frank", Grade: "grade-2", Score: 70},
+		{
+			Name:  "David",
+			Grade: "grade-2",
+			Score: 60,
+		},
+		{
+			Name:  "Eric",
+			Grade: "grade-2",
+			Score: 85,
+		},
+		{
+			Name:  "Frank",
+			Grade: "grade-2",
+			Score: 70,
+		},
 	}, 2))
 
 	count, err := repo.Count(func(db *gorm.DB, cls *models.StudentColumns) *gorm.DB {
@@ -75,8 +99,12 @@ func TestSave(t *testing.T) {
 	repo := studentRepo.With(t.Context(), newCaseDB(t))
 
 	// Save inserts when the ID is zero, and updates each column when the ID is set
-	// ID 为零时 Save 插入，ID 有值时 Save 更新所有列
-	student := &models.Student{Name: "Alice", Grade: "grade-1", Score: 90}
+	// ID 为零时 Save 插入记录，ID 有值时 Save 更新所有列
+	student := &models.Student{
+		Name:  "Alice",
+		Grade: "grade-1",
+		Score: 90,
+	}
 	require.NoError(t, repo.Save(student))
 
 	student.Score = 95
@@ -92,8 +120,16 @@ func TestSave(t *testing.T) {
 func TestUpdate(t *testing.T) {
 	repo := studentRepo.With(t.Context(), newCaseDB(t))
 	students := []*models.Student{
-		{Name: "Alice", Grade: "grade-1", Score: 90},
-		{Name: "Bob", Grade: "grade-1", Score: 75},
+		{
+			Name:  "Alice",
+			Grade: "grade-1",
+			Score: 90,
+		},
+		{
+			Name:  "Bob",
+			Grade: "grade-1",
+			Score: 75,
+		},
 	}
 	require.NoError(t, repo.Creates(&students))
 
@@ -134,7 +170,11 @@ func TestUpdate(t *testing.T) {
 
 func TestUpdatesObject(t *testing.T) {
 	repo := studentRepo.With(t.Context(), newCaseDB(t))
-	alice := &models.Student{Name: "Alice", Grade: "grade-1", Score: 90}
+	alice := &models.Student{
+		Name:  "Alice",
+		Grade: "grade-1",
+		Score: 90,
+	}
 	require.NoError(t, repo.Create(alice))
 
 	// UpdatesO updates the row with the ID of the object

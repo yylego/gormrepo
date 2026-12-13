@@ -38,7 +38,10 @@ func newCaseDB(t *testing.T) *gorm.DB {
 	t.Cleanup(func() { rese.F0(rese.P1(db.DB()).Close) })
 
 	done.Done(db.AutoMigrate(&models.Course{}, &models.Enrollment{}))
-	done.Done(db.Create(&models.Course{Name: "math", Seats: 1}).Error)
+	done.Done(db.Create(&models.Course{
+		Name:  "math",
+		Seats: 1,
+	}).Error)
 	return db
 }
 
@@ -53,7 +56,10 @@ func admitStudent(ctx context.Context, db *gorm.DB, courseName string, studentNa
 			return err
 		}
 
-		if err := enrollmentRepo.With(ctx, tx).Create(&models.Enrollment{CourseID: course.ID, StudentName: studentName}); err != nil {
+		if err := enrollmentRepo.With(ctx, tx).Create(&models.Enrollment{
+			CourseID:    course.ID,
+			StudentName: studentName,
+		}); err != nil {
 			return err
 		}
 
@@ -66,7 +72,7 @@ func admitStudent(ctx context.Context, db *gorm.DB, courseName string, studentNa
 		}
 
 		// The check comes behind the writes on purpose, to show the rollback undoes them
-		// 故意在写完之后才检查，用来演示回滚会撤销前面的写入
+		// 故意在写完之后才检查，用来演示回滚会撤销前面写入的数据
 		if course.Enrolled+1 > course.Seats {
 			return errors.Errorf("course %s has no seat left", courseName)
 		}
@@ -91,7 +97,7 @@ func TestTransactionRollback(t *testing.T) {
 
 	// The course has no seat left now, the enrollment of Bob and the added count are both rolled back
 	// 课程已满，Bob 的选课记录和加上的人数都被回滚
-	require.Error(t, admitStudent(t.Context(), db, "math", "Bob"))
+	require.EqualError(t, admitStudent(t.Context(), db, "math", "Bob"), "course math has no seat left")
 
 	course, err := courseRepo.With(t.Context(), db).First(func(db *gorm.DB, cls *models.CourseColumns) *gorm.DB {
 		return db.Where(cls.Name.Eq("math"))

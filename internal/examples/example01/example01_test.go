@@ -24,7 +24,7 @@ import (
 var caseDB *gorm.DB
 
 // The repo is built once and used everywhere, it holds no db, pass the db when querying via With
-// repo 建一次到处用，它不带 db，查询时通过 With 传入
+// repo 建一次到处用，它不带 db，查询时通过 With 接收数据库连接
 var studentRepo = gormrepo.NewRepo(gormclass.Use(&models.Student{}))
 
 func TestMain(m *testing.M) {
@@ -36,9 +36,18 @@ func TestMain(m *testing.M) {
 
 	done.Done(db.AutoMigrate(&models.Student{}))
 	done.Done(db.Create([]*models.Student{
-		{Name: "Alice", Age: 18},
-		{Name: "Bob", Age: 19},
-		{Name: "Chloe", Age: 20},
+		{
+			Name: "Alice",
+			Age:  18,
+		},
+		{
+			Name: "Bob",
+			Age:  19,
+		},
+		{
+			Name: "Chloe",
+			Age:  20,
+		},
 	}).Error)
 
 	caseDB = db

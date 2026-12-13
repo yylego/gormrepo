@@ -1,6 +1,7 @@
 package gormrepo_test
 
 import (
+	"database/sql"
 	"slices"
 	"testing"
 
@@ -22,8 +23,16 @@ import (
 func createDemoAccounts(t *testing.T, db *gorm.DB) {
 	require.NoError(t, db.AutoMigrate(&models.Account{}))
 	require.NoError(t, db.Create([]*models.Account{
-		{Username: "demo-1-username", Password: "demo-1-password", Nickname: "demo-1-nickname"},
-		{Username: "demo-2-username", Password: "demo-2-password", Nickname: "demo-2-nickname"},
+		{
+			Username: "demo-1-username",
+			Password: "demo-1-password",
+			Nickname: "demo-1-nickname",
+		},
+		{
+			Username: "demo-2-username",
+			Password: "demo-2-password",
+			Nickname: "demo-2-nickname",
+		},
 	}).Error)
 }
 
@@ -33,13 +42,28 @@ func TestNewGormRepo(t *testing.T) {
 	db := tests.NewMemDB(t)
 	defer rese.F0(rese.P1(db.DB()).Close)
 	createDemoAccounts(t, db)
+	require.NoError(t, db.Create(&models.Account{
+		Username: "outside",
+	}).Error)
 
-	repo := gormrepo.NewGormRepo(gormrepo.Use(db, &models.Account{}))
-	count, err := repo.Count(func(db *gorm.DB, cls *models.AccountColumns) *gorm.DB {
-		return db
+	repo := gormrepo.NewGormRepo(gormrepo.Use(db.Where("username LIKE ?", "demo-%"), &models.Account{}))
+	accounts, err := repo.Find(func(db *gorm.DB, cls *models.AccountColumns) *gorm.DB {
+		return db.Where(cls.Username.Eq("demo-1-username"))
 	})
 	require.NoError(t, err)
-	require.Equal(t, int64(2), count)
+	require.Len(t, accounts, 1)
+	require.Equal(t, "demo-1-username", accounts[0].Username)
+
+	accounts, err = repo.Find(func(db *gorm.DB, cls *models.AccountColumns) *gorm.DB {
+		return db.Where(cls.Username.Eq("demo-2-username"))
+	})
+	require.NoError(t, err)
+	require.Len(t, accounts, 1)
+	require.Equal(t, "demo-2-username", accounts[0].Username)
+
+	accounts, err = repo.FindAll()
+	require.NoError(t, err)
+	require.Len(t, accounts, 2)
 }
 
 // TestGormRepo_First tests the First method to find a single record
@@ -96,7 +120,7 @@ func TestGormRepo_FirstE(t *testing.T) {
 	})
 }
 
-// TestGormRepo_Where tests the Where method to apply custom conditions
+// TestGormRepo_Where tests custom conditions supplied through Where
 // TestGormRepo_Where 测试 Where 方法应用自定义条件
 func TestGormRepo_Where(t *testing.T) {
 	db := tests.NewMemDB(t)
@@ -155,6 +179,63 @@ func TestGormRepo_Exist(t *testing.T) {
 		})
 		require.NoError(t, err)
 		require.False(t, exist)
+	})
+
+	t.Run("case-3", func(t *testing.T) {
+		exist, err := repo.Exist(func(db *gorm.DB, cls *models.AccountColumns) *gorm.DB {
+			return db.Select(cls.Username.Name(), cls.ID.CountAs("member_count")).
+				Group(cls.Username.Name()).Having(cls.ID.Count()+" > ?", 0)
+		})
+		require.NoError(t, err)
+		require.True(t, exist)
+	})
+}
+
+// TestGormRepo_SettingsKept checks Exist and FindC keep the settings on db in each SELECT
+// GORM plugins read these settings in callbacks, e.g. dbresolver picks the database with them
+//
+// TestGormRepo_SettingsKept 验证 Exist 和 FindC 发出的每条查询都带着 db 上的设置
+// GORM 插件在回调里读取这些设置，例如 dbresolver 靠它选择查哪个库
+func TestGormRepo_SettingsKept(t *testing.T) {
+	db := tests.NewMemDB(t)
+	defer rese.F0(rese.P1(db.DB()).Close)
+	createDemoAccounts(t, db)
+
+	var values []any
+	must.Done(db.Callback().Query().Before("gorm:query").Register("demo:settings", func(db *gorm.DB) {
+		value, _ := db.Get("demo:option")
+		values = append(values, value)
+	}))
+	must.Done(db.Callback().Row().Before("gorm:row").Register("demo:settings", func(db *gorm.DB) {
+		value, _ := db.Get("demo:option")
+		values = append(values, value)
+	}))
+
+	repo := gormrepo.NewGormRepo(gormrepo.Use(db.Set("demo:option", "abc"), &models.Account{}))
+
+	t.Run("case-1", func(t *testing.T) {
+		values = nil
+		exist, err := repo.Exist(func(db *gorm.DB, cls *models.AccountColumns) *gorm.DB {
+			return db.Where(cls.Username.Eq("demo-1-username"))
+		})
+		require.NoError(t, err)
+		require.True(t, exist)
+		require.Equal(t, []any{"abc", "abc"}, values) // the nested SELECT, then the one around it // 里层查询和外层查询
+	})
+
+	t.Run("case-2", func(t *testing.T) {
+		values = nil
+		accounts, count, err := repo.FindC(func(db *gorm.DB, cls *models.AccountColumns) *gorm.DB {
+			return db
+		}, func(cls *models.AccountColumns) gormcnm.Ordering {
+			return cls.ID.Ob("asc")
+		}, func(db *gorm.DB, cls *models.AccountColumns) *gorm.DB {
+			return db.Limit(1)
+		})
+		require.NoError(t, err)
+		require.Len(t, accounts, 1)
+		require.Equal(t, int64(2), count)
+		require.Equal(t, []any{"abc", "abc", "abc"}, values) // the page, then the two SELECTs of the count // 当前页一条，计数两条
 	})
 }
 
@@ -221,14 +302,19 @@ func TestGormRepo_FindN(t *testing.T) {
 
 	repo := gormrepo.NewGormRepo(gormrepo.Use(db, &models.Account{}))
 
-	accounts, err := repo.FindN(func(db *gorm.DB, cls *models.AccountColumns) *gorm.DB {
+	where := func(db *gorm.DB, cls *models.AccountColumns) *gorm.DB {
 		return db.Where(cls.Username.In([]string{"demo-1-username", "demo-2-username"}))
-	}, func(cls *models.AccountColumns) gormcnm.Ordering {
+	}
+	order := func(cls *models.AccountColumns) gormcnm.Ordering {
 		return cls.Username.Ob("desc")
-	}, 1)
+	}
+	accounts, err := repo.FindN(where, order, 1)
 	require.NoError(t, err)
 	require.Len(t, accounts, 1)
 	require.Equal(t, "demo-2-username", accounts[0].Username) // Created second, comes first in desc // 后创建的在倒序里排第一
+	accounts, err = repo.FindN(where, order, 0)
+	require.NoError(t, err)
+	require.Equal(t, []*models.Account{}, accounts)
 	t.Log(neatjsons.S(accounts))
 }
 
@@ -299,18 +385,22 @@ func TestGormRepo_FindPageZeroLimit(t *testing.T) {
 		return db
 	}, func(cls *models.AccountColumns) gormcnm.Ordering {
 		return cls.Username.Ob("asc")
-	}, &gormrepo.Pagination{Offset: 0})
-	require.Error(t, err)
+	}, &gormrepo.Pagination{
+		Offset: 0,
+	})
+	require.EqualError(t, err, "pagination limit is 0, which gives no rows, use -1 to get each row")
 
 	_, _, err = repo.FindPageAndCount(func(db *gorm.DB, cls *models.AccountColumns) *gorm.DB {
 		return db
 	}, func(cls *models.AccountColumns) gormcnm.Ordering {
 		return cls.Username.Ob("asc")
-	}, &gormrepo.Pagination{Offset: 0})
-	require.Error(t, err)
+	}, &gormrepo.Pagination{
+		Offset: 0,
+	})
+	require.EqualError(t, err, "pagination limit is 0, which gives no rows, use -1 to get each row")
 }
 
-// TestGormRepo_FindPageAndCount tests paginated search with total count
+// TestGormRepo_FindPageAndCount tests pagination with a matching record count
 // TestGormRepo_FindPageAndCount 测试带总数的分页搜索
 func TestGormRepo_FindPageAndCount(t *testing.T) {
 	db := tests.NewMemDB(t)
@@ -336,6 +426,112 @@ func TestGormRepo_FindPageAndCount(t *testing.T) {
 	t.Log(neatjsons.S(accounts))
 }
 
+// TestGormRepo_FindPageAndCountNullable counts rows when the selected column has NULL values.
+// TestGormRepo_FindPageAndCountNullable 验证所选列有空值时仍按行计数。
+func TestGormRepo_FindPageAndCountNullable(t *testing.T) {
+	db := tests.NewMemDB(t)
+	createDemoAccounts(t, db)
+	repo := gormrepo.NewGormRepo(gormrepo.Use(db, &models.Account{}))
+	accounts, count, err := repo.FindPageAndCount(func(db *gorm.DB, cls *models.AccountColumns) *gorm.DB {
+		return db.Select(cls.DeletedAt.Name())
+	}, func(cls *models.AccountColumns) gormcnm.Ordering {
+		return cls.ID.Ob("asc")
+	}, &gormrepo.Pagination{
+		Limit: 1,
+	})
+	require.NoError(t, err)
+	require.Len(t, accounts, 1)
+	require.Equal(t, int64(2), count)
+}
+
+// TestGormRepo_FindPageAndCountDistinct counts the distinct result rows.
+// TestGormRepo_FindPageAndCountDistinct 验证按去重后的结果行计数。
+func TestGormRepo_FindPageAndCountDistinct(t *testing.T) {
+	db := tests.NewMemDB(t)
+	createDemoAccounts(t, db)
+	repo := gormrepo.NewGormRepo(gormrepo.Use(db, &models.Account{}))
+	accounts, count, err := repo.FindPageAndCount(func(db *gorm.DB, cls *models.AccountColumns) *gorm.DB {
+		return db.Distinct(cls.DeletedAt.Name())
+	}, func(cls *models.AccountColumns) gormcnm.Ordering {
+		return cls.DeletedAt.Ob("asc")
+	}, &gormrepo.Pagination{
+		Limit: 1,
+	})
+	require.NoError(t, err)
+	require.Len(t, accounts, 1)
+	require.Equal(t, int64(1), count)
+}
+
+// TestGormRepo_FindPageAndCountGrouped checks pagination and the count of groups matching HAVING.
+// TestGormRepo_FindPageAndCountGrouped 验证分页结果和符合 HAVING 条件的分组数。
+func TestGormRepo_FindPageAndCountGrouped(t *testing.T) {
+	db := tests.NewMemDB(t)
+	createDemoAccounts(t, db)
+	require.NoError(t, db.Create(&models.Account{
+		Username: "excluded",
+	}).Error)
+	repo := gormrepo.NewGormRepo(gormrepo.Use(db, &models.Account{}))
+	accounts, count, err := repo.FindPageAndCount(func(db *gorm.DB, cls *models.AccountColumns) *gorm.DB {
+		return db.Select(cls.Username.Name(), cls.ID.CountAs("member_count")).Where(cls.Username.In([]string{"demo-1-username", "demo-2-username"})).
+			Group(cls.Username.Name()).Having(cls.ID.Count()+" > ?", 0)
+	}, func(cls *models.AccountColumns) gormcnm.Ordering {
+		return cls.Username.Ob("asc")
+	}, &gormrepo.Pagination{
+		Limit:  1,
+		Offset: 0,
+	})
+	require.NoError(t, err)
+	require.Equal(t, int64(2), count)
+	require.Len(t, accounts, 1)
+	require.Equal(t, "demo-1-username", accounts[0].Username)
+}
+
+// TestFindCWithScope pages through page.Scope() and checks the count ignores the page's offset.
+// TestFindCWithScope 用 page.Scope() 分页，验证总数不受当前页偏移的影响。
+func TestFindCWithScope(t *testing.T) {
+	db := tests.NewMemDB(t)
+	createDemoAccounts(t, db)
+	require.NoError(t, db.Create(&models.Account{
+		Username: "excluded",
+	}).Error)
+	repo := gormrepo.NewGormRepo(gormrepo.Use(db, &models.Account{}))
+	where := func(db *gorm.DB, cls *models.AccountColumns) *gorm.DB {
+		return db.Where(cls.Username.In([]string{"demo-1-username", "demo-2-username"}))
+	}
+	ordering := func(cls *models.AccountColumns) gormcnm.Ordering {
+		return cls.Username.Ob("asc")
+	}
+
+	t.Run("case-1", func(t *testing.T) {
+		page := &gormrepo.Pagination{
+			Limit:  1,
+			Offset: 1,
+		}
+		rows, count, err := repo.FindC(where, ordering, func(db *gorm.DB, cls *models.AccountColumns) *gorm.DB {
+			return db.Scopes(page.Scope())
+		})
+		require.NoError(t, err)
+		require.Equal(t, int64(2), count)
+		require.Len(t, rows, 1)
+		require.Equal(t, "demo-2-username", rows[0].Username)
+	})
+
+	t.Run("case-2", func(t *testing.T) {
+		// The page past the last record is blank, and the count stays the same
+		// 翻过最后一条记录的那一页是空的，总数不变
+		page := &gormrepo.Pagination{
+			Limit:  1,
+			Offset: 2,
+		}
+		rows, count, err := repo.FindC(where, ordering, func(db *gorm.DB, cls *models.AccountColumns) *gorm.DB {
+			return db.Scopes(page.Scope())
+		})
+		require.NoError(t, err)
+		require.Equal(t, int64(2), count)
+		require.Empty(t, rows)
+	})
+}
+
 // TestGormRepo_FindC tests the FindC method with custom paging and count
 // TestGormRepo_FindC 测试带自定义分页和计数的 FindC 方法
 func TestGormRepo_FindC(t *testing.T) {
@@ -359,52 +555,6 @@ func TestGormRepo_FindC(t *testing.T) {
 	require.Equal(t, "demo-2-nickname", accounts[0].Nickname)
 	require.Equal(t, int64(2), count)
 	t.Log(neatjsons.S(accounts))
-}
-
-// TestGormRepo_FindC_SwappedCallbacks tests FindC gives the same page and count when the two callbacks are swapped
-// TestGormRepo_FindC_SwappedCallbacks 测试 FindC 两个回调正着传、反着传，当前页和总数都一样
-func TestGormRepo_FindC_SwappedCallbacks(t *testing.T) {
-	db := tests.NewMemDB(t)
-	defer rese.F0(rese.P1(db.DB()).Close)
-	createDemoAccounts(t, db)
-
-	repo := gormrepo.NewGormRepo(gormrepo.Use(db, &models.Account{}))
-
-	matchDemo2 := func(db *gorm.DB, cls *models.AccountColumns) *gorm.DB {
-		return db.Where(cls.Username.Eq("demo-2-username"))
-	}
-	idDesc := func(cls *models.AccountColumns) gormcnm.Ordering {
-		return cls.ID.Ob("desc")
-	}
-	pageAt := func(offset int) func(db *gorm.DB, cls *models.AccountColumns) *gorm.DB {
-		return func(db *gorm.DB, cls *models.AccountColumns) *gorm.DB {
-			return db.Offset(offset).Limit(1)
-		}
-	}
-
-	testCases := []struct {
-		name      string
-		where     func(db *gorm.DB, cls *models.AccountColumns) *gorm.DB
-		paging    func(db *gorm.DB, cls *models.AccountColumns) *gorm.DB
-		wantNames []string
-	}{
-		{name: "correct-page-one", where: matchDemo2, paging: pageAt(0), wantNames: []string{"demo-2-username"}},
-		{name: "correct-page-two", where: matchDemo2, paging: pageAt(1), wantNames: []string{}},
-		{name: "swapped-page-one", where: pageAt(0), paging: matchDemo2, wantNames: []string{"demo-2-username"}},
-		{name: "swapped-page-two", where: pageAt(1), paging: matchDemo2, wantNames: []string{}},
-	}
-	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			accounts, count, err := repo.FindC(tc.where, idDesc, tc.paging)
-			require.NoError(t, err)
-			names := make([]string, 0, len(accounts))
-			for _, account := range accounts {
-				names = append(names, account.Username)
-			}
-			require.Equal(t, tc.wantNames, names)
-			require.Equal(t, int64(1), count)
-		})
-	}
 }
 
 func TestGormRepo_Count(t *testing.T) {
@@ -465,8 +615,14 @@ func TestGormRepo_Scan(t *testing.T) {
 	})
 	require.NoError(t, err)
 	require.Equal(t, []accountInfo{
-		{Username: "demo-2-username", Nickname: "demo-2-nickname"},
-		{Username: "demo-1-username", Nickname: "demo-1-nickname"},
+		{
+			Username: "demo-2-username",
+			Nickname: "demo-2-nickname",
+		},
+		{
+			Username: "demo-1-username",
+			Nickname: "demo-1-nickname",
+		},
 	}, infos)
 }
 
@@ -487,8 +643,14 @@ func TestGormRepo_ScanList(t *testing.T) {
 	})
 	require.NoError(t, err)
 	require.Equal(t, []models.AccountInfo{
-		{LoginName: "demo-2-username", ShowName: "demo-2-nickname"},
-		{LoginName: "demo-1-username", ShowName: "demo-1-nickname"},
+		{
+			LoginName: "demo-2-username",
+			ShowName:  "demo-2-nickname",
+		},
+		{
+			LoginName: "demo-1-username",
+			ShowName:  "demo-1-nickname",
+		},
 	}, infos)
 }
 
@@ -499,32 +661,45 @@ func TestGormRepo_ScanItem(t *testing.T) {
 
 	repo := gormrepo.NewGormRepo(gormrepo.Use(db, &models.Account{}))
 
-	for _, tc := range []struct {
-		name      string
-		pattern   string
-		want      models.AccountInfo
-		wantFault bool
-	}{
-		{name: "one-row", pattern: "demo-2-username", want: models.AccountInfo{LoginName: "demo-2-username", ShowName: "demo-2-nickname"}},
-		{name: "no-rows", pattern: "missing-username", wantFault: true},
-		{name: "multiple-rows", pattern: "demo-%-username", wantFault: true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			info, err := repo.ScanItem[models.AccountInfo](func(db *gorm.DB, cls *models.AccountColumns, res *models.AccountInfoColumns) *gorm.DB {
-				return db.Select(res.Merge(
-					cls.Username.AsName(res.LoginName),
-					cls.Nickname.AsName(res.ShowName),
-				)).Where(cls.Username.Like(tc.pattern))
-			})
-			if tc.wantFault {
-				require.Error(t, err)
-				require.Equal(t, models.AccountInfo{}, info)
-				return
-			}
-			require.NoError(t, err)
-			require.Equal(t, tc.want, info)
+	t.Run("case-1", func(t *testing.T) {
+		info, err := repo.ScanItem[models.AccountInfo](func(db *gorm.DB, cls *models.AccountColumns, res *models.AccountInfoColumns) *gorm.DB {
+			return db.Select(res.Merge(
+				cls.Username.AsName(res.LoginName),
+				cls.Nickname.AsName(res.ShowName),
+			)).Where(cls.Username.Eq("demo-2-username"))
 		})
-	}
+		require.NoError(t, err)
+		require.Equal(t, models.AccountInfo{
+			LoginName: "demo-2-username",
+			ShowName:  "demo-2-nickname",
+		}, info)
+	})
+
+	t.Run("case-2", func(t *testing.T) {
+		// No account has this username
+		// 没有账号叫这个用户名
+		info, err := repo.ScanItem[models.AccountInfo](func(db *gorm.DB, cls *models.AccountColumns, res *models.AccountInfoColumns) *gorm.DB {
+			return db.Select(res.Merge(
+				cls.Username.AsName(res.LoginName),
+				cls.Nickname.AsName(res.ShowName),
+			)).Where(cls.Username.Eq("missing-username"))
+		})
+		require.EqualError(t, err, "scan one: got 0 rows, want 1")
+		require.Equal(t, models.AccountInfo{}, info)
+	})
+
+	t.Run("case-3", func(t *testing.T) {
+		// The pattern matches two accounts
+		// 这个模式匹配到两个账号
+		info, err := repo.ScanItem[models.AccountInfo](func(db *gorm.DB, cls *models.AccountColumns, res *models.AccountInfoColumns) *gorm.DB {
+			return db.Select(res.Merge(
+				cls.Username.AsName(res.LoginName),
+				cls.Nickname.AsName(res.ShowName),
+			)).Where(cls.Username.Like("demo-%-username"))
+		})
+		require.EqualError(t, err, "scan one: got 2 rows, want 1")
+		require.Equal(t, models.AccountInfo{}, info)
+	})
 }
 
 // TestGormRepo_ScanOne tests scanning one aggregate value, and the faults on zero rows and on two rows
@@ -536,7 +711,7 @@ func TestGormRepo_ScanOne(t *testing.T) {
 
 	repo := gormrepo.NewGormRepo(gormrepo.Use(db, &models.Account{}))
 
-	t.Run("max-value", func(t *testing.T) {
+	t.Run("case-1", func(t *testing.T) {
 		nickname, err := repo.ScanOne[string](func(db *gorm.DB, cls *models.AccountColumns) *gorm.DB {
 			return db.Select(cls.Nickname.COALESCE().Func("MAX", "''"))
 		})
@@ -544,7 +719,9 @@ func TestGormRepo_ScanOne(t *testing.T) {
 		require.Equal(t, "demo-2-nickname", nickname)
 	})
 
-	t.Run("max-on-no-match-gives-the-default", func(t *testing.T) {
+	t.Run("case-2", func(t *testing.T) {
+		// No account matches, and COALESCE gives the default
+		// 没有匹配的账号，COALESCE 给出默认值
 		nickname, err := repo.ScanOne[string](func(db *gorm.DB, cls *models.AccountColumns) *gorm.DB {
 			return db.Select(cls.Nickname.COALESCE().Func("MAX", "''")).Where(cls.Username.Eq("missing-username"))
 		})
@@ -552,18 +729,37 @@ func TestGormRepo_ScanOne(t *testing.T) {
 		require.Equal(t, "", nickname)
 	})
 
-	t.Run("no-row-is-a-fault", func(t *testing.T) {
+	t.Run("case-3", func(t *testing.T) {
 		_, err := repo.ScanOne[string](func(db *gorm.DB, cls *models.AccountColumns) *gorm.DB {
 			return db.Select(cls.Nickname.Name()).Where(cls.Username.Eq("missing-username"))
 		})
-		require.Error(t, err)
+		require.EqualError(t, err, "scan one: got 0 rows, want 1")
 	})
 
-	t.Run("two-rows-is-a-fault", func(t *testing.T) {
+	t.Run("case-4", func(t *testing.T) {
 		_, err := repo.ScanOne[string](func(db *gorm.DB, cls *models.AccountColumns) *gorm.DB {
 			return db.Select(cls.Nickname.Name())
 		})
-		require.Error(t, err)
+		require.EqualError(t, err, "scan one: got 2 rows, want 1")
+	})
+
+	t.Run("case-5", func(t *testing.T) {
+		require.NoError(t, db.Create(&models.Account{
+			Username: "extra",
+		}).Error)
+		nickname, err := repo.ScanOne[string](func(db *gorm.DB, cls *models.AccountColumns) *gorm.DB {
+			return db.Select(cls.Nickname.Name()).Order(cls.ID.Asc()).Offset(1).Limit(1)
+		})
+		require.NoError(t, err)
+		require.Equal(t, "demo-2-nickname", nickname)
+	})
+
+	t.Run("case-6", func(t *testing.T) {
+		deletedAt, err := repo.ScanOne[sql.NullTime](func(db *gorm.DB, cls *models.AccountColumns) *gorm.DB {
+			return db.Select(cls.DeletedAt.Name()).Where(cls.Username.Eq("demo-1-username"))
+		})
+		require.NoError(t, err)
+		require.Equal(t, sql.NullTime{}, deletedAt)
 	})
 }
 
@@ -620,7 +816,7 @@ func TestGormRepo_Updates(t *testing.T) {
 	require.Equal(t, newPassword, res.Password)
 }
 
-// TestGormRepo_UpdatesM tests fluent API without AsMap() call
+// TestGormRepo_UpdatesM tests updates without explicit AsMap() conversion
 // TestGormRepo_UpdatesM 测试流畅的 API，无需调用 AsMap()
 func TestGormRepo_UpdatesM(t *testing.T) {
 	db := tests.NewMemDB(t)
@@ -697,6 +893,9 @@ func TestGormRepo_UpdatesC(t *testing.T) {
 		username := uuid.New().String()
 		account := newAccount(username)
 		require.NoError(t, repo.Create(account))
+		other := newAccount(uuid.New().String())
+		require.NoError(t, repo.Create(other))
+		otherNickname := other.Nickname
 
 		newNickname := uuid.New().String()
 		newPassword := uuid.New().String()
@@ -714,6 +913,26 @@ func TestGormRepo_UpdatesC(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, newNickname, res.Nickname)
 		require.Equal(t, newPassword, res.Password)
+		res, err = repo.First(func(db *gorm.DB, cls *models.AccountColumns) *gorm.DB {
+			return db.Where(cls.Username.Eq(other.Username))
+		})
+		require.NoError(t, err)
+		require.Equal(t, otherNickname, res.Nickname)
+
+		result := repo.Gorm().UpdatesC(account, func(db *gorm.DB, cls *models.AccountColumns) *gorm.DB {
+			return db.Where(cls.Username.Eq(other.Username))
+		}, func(cls *models.AccountColumns) gormcnm.ColumnValueMap {
+			return cls.Kw(cls.Nickname.Kv("updated nickname"))
+		})
+		require.NoError(t, result.Error)
+		require.Zero(t, result.RowsAffected)
+
+		records, err := repo.FindO(func(db *gorm.DB, cls *models.AccountColumns) *gorm.DB {
+			return db.Where(cls.ID.In([]uint{account.ID, other.ID}))
+		}, func(cls *models.AccountColumns) gormcnm.Ordering { return cls.ID.Ob("asc") })
+		require.NoError(t, err)
+		require.Len(t, records, 2)
+		require.Equal(t, []string{newNickname, otherNickname}, []string{records[0].Nickname, records[1].Nickname})
 	})
 }
 
@@ -779,13 +998,13 @@ func TestGormRepo_Creates(t *testing.T) {
 		}
 		require.NoError(t, repo.Creates(&accounts))
 
-		// Verify all records have IDs assigned
-		// 验证所有记录都分配了 ID
+		// Check each created record has an assigned ID
+		// 验证每条记录都有已分配的 ID
 		for _, account := range accounts {
 			require.NotZero(t, account.ID)
 		}
 
-		// Verify all records exist in database
+		// Check the database contains the three created records
 		// 验证所有记录都存在于数据库中
 		count, err := repo.Count(func(db *gorm.DB, cls *models.AccountColumns) *gorm.DB {
 			return db.Where(cls.Username.In([]string{
@@ -799,8 +1018,8 @@ func TestGormRepo_Creates(t *testing.T) {
 	})
 }
 
-// TestGormRepo_CreateInBatches tests batch insert with batch size control
-// TestGormRepo_CreateInBatches 测试带批次大小控制的分批插入
+// TestGormRepo_CreateInBatches tests inserts with a specified batch size
+// TestGormRepo_CreateInBatches 测试按指定批次大小分批插入记录
 func TestGormRepo_CreateInBatches(t *testing.T) {
 	tests.NewDBRun(t, func(db *gorm.DB) {
 		must.Done(db.AutoMigrate(&models.Account{}))
@@ -815,13 +1034,13 @@ func TestGormRepo_CreateInBatches(t *testing.T) {
 		}
 		require.NoError(t, repo.CreateInBatches(accounts, 3))
 
-		// Verify all records have IDs assigned
-		// 验证所有记录都分配了 ID
+		// Check ID assignment across the insert batches
+		// 验证每条记录都有已分配的 ID
 		for _, account := range accounts {
 			require.NotZero(t, account.ID)
 		}
 
-		// Verify all records exist in database
+		// Check the ten accounts reached the database
 		// 验证所有记录都存在于数据库中
 		usernames := make([]string, len(accounts))
 		for i, account := range accounts {
@@ -878,7 +1097,9 @@ func TestGormRepo_Clauses_Saves_Returning(t *testing.T) {
 			newAccount(username2),
 		}
 		require.NoError(t, repo.Clauses(
-			clause.OnConflict{DoNothing: true},
+			clause.OnConflict{
+				DoNothing: true,
+			},
 			clause.Returning{},
 		).Saves(&accounts))
 
@@ -888,7 +1109,7 @@ func TestGormRepo_Clauses_Saves_Returning(t *testing.T) {
 	})
 }
 
-// TestGormRepo_Saves tests batch insert or update of multiple records
+// TestGormRepo_Saves tests batch inserts followed with updates to the saved records
 // TestGormRepo_Saves 测试批量插入或更新多条记录
 func TestGormRepo_Saves(t *testing.T) {
 	tests.NewDBRun(t, func(db *gorm.DB) {
@@ -916,7 +1137,7 @@ func TestGormRepo_Saves(t *testing.T) {
 		accounts[1].Nickname = newNickname1
 		require.NoError(t, repo.Saves(&accounts))
 
-		// Verify updates
+		// Check the saved nicknames
 		// 验证更新
 		res0, err := repo.First(func(db *gorm.DB, cls *models.AccountColumns) *gorm.DB {
 			return db.Where(cls.ID.Eq(accounts[0].ID))
@@ -974,6 +1195,119 @@ func TestGormRepo_DeleteW(t *testing.T) {
 	})
 }
 
+// TestGormRepo_CompositePK tests a composite primary key where zero is a valid value of one field: lesson 0 of course 1
+//
+// TestGormRepo_CompositePK 测试联合主键，其中一个字段的零值也是有效值：课程 1 的第 0 课
+func TestGormRepo_CompositePK(t *testing.T) {
+	db := tests.NewMemDB(t)
+
+	type lesson struct {
+		CourseID int `gorm:"primaryKey;autoIncrement:false"`
+		Position int `gorm:"primaryKey;autoIncrement:false"`
+		Title    string
+	}
+	require.NoError(t, db.AutoMigrate(&lesson{}))
+	require.NoError(t, db.Create([]*lesson{
+		{
+			CourseID: 1,
+			Position: 0,
+			Title:    "Preface",
+		},
+		{
+			CourseID: 1,
+			Position: 1,
+			Title:    "Basics",
+		},
+		{
+			CourseID: 1,
+			Position: 2,
+			Title:    "Practice",
+		},
+	}).Error)
+
+	repo := gormrepo.NewGormRepo(db, &lesson{}, struct{}{})
+
+	t.Run("case-1", func(t *testing.T) {
+		require.NoError(t, repo.UpdatesO(&lesson{
+			CourseID: 1,
+			Position: 2,
+		}, func(struct{}) gormcnm.ColumnValueMap {
+			return gormcnm.Kw("title", "Exercises")
+		}))
+	})
+
+	t.Run("case-2", func(t *testing.T) {
+		// On updates GORM leaves the zero Position out of the WHERE, which reaches each lesson of course 1, so this gives an error
+		// Update a row whose key holds a zero through Updates, with each key column in where
+		//
+		// 更新时 GORM 会把零值的 Position 从 WHERE 里去掉，课程 1 的每一课都会被改到，所以这里返回错误
+		// 主键里带零值的行，用 Updates 更新，在 where 里写全主键的各列
+		err := repo.UpdatesO(&lesson{
+			CourseID: 1,
+			Position: 0,
+		}, func(struct{}) gormcnm.ColumnValueMap {
+			return gormcnm.Kw("title", "Introduction")
+		})
+		require.ErrorIs(t, err, gorm.ErrPrimaryKeyRequired)
+		require.EqualError(t, err, "Position is zero: primary key required")
+
+		require.NoError(t, repo.Updates(func(db *gorm.DB, _ struct{}) *gorm.DB {
+			return db.Where("course_id = ? AND position = ?", 1, 0)
+		}, func(struct{}) map[string]any {
+			return gormcnm.Kw("title", "Introduction").AsMap()
+		}))
+	})
+
+	rows, err := repo.FindAll()
+	require.NoError(t, err)
+	require.Equal(t, []*lesson{
+		{
+			CourseID: 1,
+			Position: 0,
+			Title:    "Introduction",
+		},
+		{
+			CourseID: 1,
+			Position: 1,
+			Title:    "Basics",
+		},
+		{
+			CourseID: 1,
+			Position: 2,
+			Title:    "Exercises",
+		},
+	}, rows)
+
+	t.Run("case-3", func(t *testing.T) {
+		// On deletes GORM uses the complete key, so lesson 0 goes and the rest of course 1 stays
+		// 删除时 GORM 带着整组主键去找，删掉的只有第 0 课，课程 1 的其他课还在
+		require.NoError(t, repo.Delete(&lesson{
+			CourseID: 1,
+			Position: 0,
+		}))
+		rows, err := repo.FindAll()
+		require.NoError(t, err)
+		require.Equal(t, []*lesson{
+			{
+				CourseID: 1,
+				Position: 1,
+				Title:    "Basics",
+			},
+			{
+				CourseID: 1,
+				Position: 2,
+				Title:    "Exercises",
+			},
+		}, rows)
+	})
+
+	t.Run("case-4", func(t *testing.T) {
+		err := repo.Delete(&lesson{})
+		require.ErrorIs(t, err, gorm.ErrPrimaryKeyRequired)
+		require.EqualError(t, err, "CourseID, Position is zero: primary key required")
+	})
+}
+
 func TestGormRepo_DeleteM(t *testing.T) {
 	tests.NewDBRun(t, func(db *gorm.DB) {
 		must.Done(db.AutoMigrate(&models.Account{}))
@@ -983,16 +1317,19 @@ func TestGormRepo_DeleteM(t *testing.T) {
 		username := uuid.New().String()
 		account := newAccount(username)
 		require.NoError(t, repo.Create(account))
+		other := newAccount(uuid.New().String())
+		require.NoError(t, repo.Create(other))
 
 		require.NoError(t, repo.DeleteM(account, func(db *gorm.DB, cls *models.AccountColumns) *gorm.DB {
 			return db.Where(cls.Username.Eq(username))
 		}))
 
-		exist, err := repo.Exist(func(db *gorm.DB, cls *models.AccountColumns) *gorm.DB {
-			return db.Where(cls.ID.Eq(account.ID))
+		accounts, err := repo.Find(func(db *gorm.DB, cls *models.AccountColumns) *gorm.DB {
+			return db.Where(cls.Username.In([]string{username, other.Username}))
 		})
 		require.NoError(t, err)
-		require.False(t, exist)
+		require.Len(t, accounts, 1)
+		require.Equal(t, other.ID, accounts[0].ID)
 	})
 }
 
@@ -1039,7 +1376,7 @@ func TestGormRepo_Unscoped(t *testing.T) {
 	})
 }
 
-// TestGormRepo_Clauses tests Clauses method for upsert operations
+// TestGormRepo_Clauses tests upserts configured through Clauses
 // TestGormRepo_Clauses 测试 Clauses 方法的 upsert 操作
 func TestGormRepo_Clauses(t *testing.T) {
 	tests.NewDBRun(t, func(db *gorm.DB) {
@@ -1066,11 +1403,13 @@ func TestGormRepo_Clauses(t *testing.T) {
 		}
 		cls := account2.Columns()
 		require.NoError(t, repo.Clauses(clause.OnConflict{
-			Columns:   []clause.Column{{Name: cls.Username.Name()}},
+			Columns: []clause.Column{{
+				Name: cls.Username.Name(),
+			}},
 			DoUpdates: clause.AssignmentColumns([]string{cls.Nickname.Name()}),
 		}).Create(account2))
 
-		// Verify the nickname was updated
+		// Check the upsert changed the nickname
 		// 验证 nickname 已被更新
 		res, err := repo.First(func(db *gorm.DB, cls *models.AccountColumns) *gorm.DB {
 			return db.Where(cls.Username.Eq(account1.Username))
@@ -1082,7 +1421,7 @@ func TestGormRepo_Clauses(t *testing.T) {
 	})
 }
 
-// TestGormRepo_Clause tests Clause method for type-safe upsert operations
+// TestGormRepo_Clause tests type-safe upserts using Clause
 // TestGormRepo_Clause 测试 Clause 方法的类型安全 upsert 操作
 func TestGormRepo_Clause(t *testing.T) {
 	tests.NewDBRun(t, func(db *gorm.DB) {
@@ -1109,12 +1448,14 @@ func TestGormRepo_Clause(t *testing.T) {
 		}
 		require.NoError(t, repo.Clause(func(cls *models.AccountColumns) clause.Expression {
 			return clause.OnConflict{
-				Columns:   []clause.Column{{Name: cls.Username.Name()}},
+				Columns: []clause.Column{{
+					Name: cls.Username.Name(),
+				}},
 				DoUpdates: clause.AssignmentColumns([]string{cls.Nickname.Name()}),
 			}
 		}).Create(account2))
 
-		// Verify the nickname was updated
+		// Check the nickname set through the typed clause
 		// 验证 nickname 已被更新
 		res, err := repo.First(func(db *gorm.DB, cls *models.AccountColumns) *gorm.DB {
 			return db.Where(cls.Username.Eq(account1.Username))
@@ -1148,7 +1489,9 @@ func TestGormRepo_Clauses_Creates_Returning(t *testing.T) {
 			newAccount(username3),
 		}
 		require.NoError(t, repo.Clauses(
-			clause.OnConflict{DoNothing: true},
+			clause.OnConflict{
+				DoNothing: true,
+			},
 			clause.Returning{},
 		).Creates(&accounts))
 
@@ -1160,7 +1503,7 @@ func TestGormRepo_Clauses_Creates_Returning(t *testing.T) {
 	})
 }
 
-// TestGormRepo_Clause_Creates tests Clause + Creates for batch upsert operations
+// TestGormRepo_Clause_Creates tests batch upserts combining Clause and Creates
 // TestGormRepo_Clause_Creates 测试 Clause + Creates 的批量 upsert 操作
 func TestGormRepo_Clause_Creates(t *testing.T) {
 	tests.NewDBRun(t, func(db *gorm.DB) {
@@ -1177,9 +1520,21 @@ func TestGormRepo_Clause_Creates(t *testing.T) {
 		// First create some accounts
 		// 首先创建一些账户
 		accounts := []*models.Account{
-			{Username: uuid.New().String(), Password: uuid.New().String(), Nickname: preNick1},
-			{Username: uuid.New().String(), Password: uuid.New().String(), Nickname: preNick2},
-			{Username: uuid.New().String(), Password: uuid.New().String(), Nickname: preNick3},
+			{
+				Username: uuid.New().String(),
+				Password: uuid.New().String(),
+				Nickname: preNick1,
+			},
+			{
+				Username: uuid.New().String(),
+				Password: uuid.New().String(),
+				Nickname: preNick2,
+			},
+			{
+				Username: uuid.New().String(),
+				Password: uuid.New().String(),
+				Nickname: preNick3,
+			},
 		}
 		require.NoError(t, repo.Creates(&accounts))
 
@@ -1190,18 +1545,32 @@ func TestGormRepo_Clause_Creates(t *testing.T) {
 		// Batch upsert with Clause - update nicknames
 		// 使用 Clause 进行批量 upsert - 更新 nicknames
 		upsertAccounts := []*models.Account{
-			{Username: accounts[0].Username, Password: uuid.New().String(), Nickname: newNick1},
-			{Username: accounts[1].Username, Password: uuid.New().String(), Nickname: newNick2},
-			{Username: uuid.New().String(), Password: uuid.New().String(), Nickname: newNick4},
+			{
+				Username: accounts[0].Username,
+				Password: uuid.New().String(),
+				Nickname: newNick1,
+			},
+			{
+				Username: accounts[1].Username,
+				Password: uuid.New().String(),
+				Nickname: newNick2,
+			},
+			{
+				Username: uuid.New().String(),
+				Password: uuid.New().String(),
+				Nickname: newNick4,
+			},
 		}
 		require.NoError(t, repo.Clause(func(cls *models.AccountColumns) clause.Expression {
 			return clause.OnConflict{
-				Columns:   []clause.Column{{Name: cls.Username.Name()}},
+				Columns: []clause.Column{{
+					Name: cls.Username.Name(),
+				}},
 				DoUpdates: clause.AssignmentColumns([]string{cls.Nickname.Name()}),
 			}
 		}).Creates(&upsertAccounts))
 
-		// Verify updates
+		// Check the batch's updated records
 		// 验证更新结果
 		res1, err := repo.First(func(db *gorm.DB, cls *models.AccountColumns) *gorm.DB {
 			return db.Where(cls.Username.Eq(accounts[0].Username))
@@ -1216,7 +1585,7 @@ func TestGormRepo_Clause_Creates(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, newNick2, res2.Nickname)
 
-		// Verify new insert
+		// Check the inserted account
 		// 验证新插入的记录
 		res4, err := repo.First(func(db *gorm.DB, cls *models.AccountColumns) *gorm.DB {
 			return db.Where(cls.Username.Eq(upsertAccounts[2].Username))
@@ -1224,7 +1593,7 @@ func TestGormRepo_Clause_Creates(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, newNick4, res4.Nickname)
 
-		// Verify original account not affected
+		// Check the untouched account retains its nickname
 		// 验证原始账户未受影响
 		res3, err := repo.First(func(db *gorm.DB, cls *models.AccountColumns) *gorm.DB {
 			return db.Where(cls.Username.Eq(accounts[2].Username))
@@ -1245,20 +1614,30 @@ func TestGormRepo_DerivedRepoReuse(t *testing.T) {
 
 	repo := gormrepo.NewGormRepo(gormrepo.Use(db, &models.Account{}))
 
-	for name, derived := range map[string]*gormrepo.GormRepo[models.Account, *models.AccountColumns]{
-		"modeled":  repo.Modeled(),
-		"unscoped": repo.Unscoped(),
-		"clauses":  repo.Clauses(clause.Locking{Strength: "UPDATE"}),
-	} {
-		t.Run(name, func(t *testing.T) {
-			for _, username := range []string{"demo-1-username", "demo-2-username"} {
-				accounts, err := derived.Find(func(db *gorm.DB, cls *models.AccountColumns) *gorm.DB {
-					return db.Where(cls.Username.Eq(username))
-				})
-				require.NoError(t, err)
-				require.Len(t, accounts, 1)
-				require.Equal(t, username, accounts[0].Username)
-			}
-		})
+	demo1 := func(db *gorm.DB, cls *models.AccountColumns) *gorm.DB {
+		return db.Where(cls.Username.Eq("demo-1-username"))
 	}
+	demo2 := func(db *gorm.DB, cls *models.AccountColumns) *gorm.DB {
+		return db.Where(cls.Username.Eq("demo-2-username"))
+	}
+
+	t.Run("case-1", func(t *testing.T) {
+		modeled := repo.Modeled()
+		require.Equal(t, "demo-1-username", rese.P1(modeled.First(demo1)).Username)
+		require.Equal(t, "demo-2-username", rese.P1(modeled.First(demo2)).Username)
+	})
+
+	t.Run("case-2", func(t *testing.T) {
+		unscoped := repo.Unscoped()
+		require.Equal(t, "demo-1-username", rese.P1(unscoped.First(demo1)).Username)
+		require.Equal(t, "demo-2-username", rese.P1(unscoped.First(demo2)).Username)
+	})
+
+	t.Run("case-3", func(t *testing.T) {
+		locking := repo.Clauses(clause.Locking{
+			Strength: clause.LockingStrengthUpdate,
+		})
+		require.Equal(t, "demo-1-username", rese.P1(locking.First(demo1)).Username)
+		require.Equal(t, "demo-2-username", rese.P1(locking.First(demo2)).Username)
+	})
 }

@@ -72,6 +72,20 @@ func TestGormRepo_Modeled(t *testing.T) {
 			return nil
 		}))
 	})
+
+	t.Run("case-3", func(t *testing.T) {
+		// Modeled().Where gives a nested SELECT that names its table, so it fits inside IN (?)
+		// Modeled().Where 产出的子查询带着表名，可以直接放进 IN (?)
+		matchedUsernames := repo.Repo(db).Modeled().Where(func(db *gorm.DB, cls *models.AccountColumns) *gorm.DB {
+			return db.Select(cls.Username.Name()).Where(cls.Nickname.Eq("demo-2-nickname"))
+		})
+		accounts, err := repo.Repo(db).Find(func(db *gorm.DB, cls *models.AccountColumns) *gorm.DB {
+			return db.Where(cls.Username.Name()+" IN (?)", matchedUsernames)
+		})
+		require.NoError(t, err)
+		require.Len(t, accounts, 1)
+		require.Equal(t, "demo-2-username", accounts[0].Username)
+	})
 }
 
 // TestGormWrap_Modeled tests Modeled, which applies db.Model(new(MOD)) on GormWrap
@@ -100,6 +114,20 @@ func TestGormWrap_Modeled(t *testing.T) {
 			require.Equal(t, "demo-2-nickname", nickname)
 			return nil
 		}))
+	})
+
+	t.Run("case-3", func(t *testing.T) {
+		// Modeled().Where gives a nested SELECT that names its table, so it fits inside IN (?)
+		// Modeled().Where 产出的子查询带着表名，可以直接放进 IN (?)
+		matchedUsernames := repo.Gorm(db).Modeled().Where(func(db *gorm.DB, cls *models.AccountColumns) *gorm.DB {
+			return db.Select(cls.Username.Name()).Where(cls.Nickname.Eq("demo-2-nickname"))
+		})
+		var accounts []*models.Account
+		require.NoError(t, repo.Gorm(db).Find(func(db *gorm.DB, cls *models.AccountColumns) *gorm.DB {
+			return db.Where(cls.Username.Name()+" IN (?)", matchedUsernames)
+		}, &accounts).Error)
+		require.Len(t, accounts, 1)
+		require.Equal(t, "demo-2-username", accounts[0].Username)
 	})
 }
 

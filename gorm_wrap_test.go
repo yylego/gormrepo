@@ -22,14 +22,27 @@ func TestNewGormWrap(t *testing.T) {
 	db := tests.NewMemDB(t)
 	defer rese.F0(rese.P1(db.DB()).Close)
 	createDemoAccounts(t, db)
+	require.NoError(t, db.Create(&models.Account{
+		Username: "outside",
+	}).Error)
 
-	wrap := gormrepo.NewGormWrap(gormrepo.Use(db, &models.Account{}))
+	wrap := gormrepo.NewGormWrap(gormrepo.Use(db.Where("username LIKE ?", "demo-%"), &models.Account{}))
 	var accounts []*models.Account
+	require.NoError(t, wrap.Find(func(db *gorm.DB, cls *models.AccountColumns) *gorm.DB {
+		return db.Where(cls.Username.Eq("demo-1-username"))
+	}, &accounts).Error)
+	require.Len(t, accounts, 1)
+	require.Equal(t, "demo-1-username", accounts[0].Username)
+
 	require.NoError(t, wrap.Find(func(db *gorm.DB, cls *models.AccountColumns) *gorm.DB {
 		return db.Where(cls.Username.Eq("demo-2-username"))
 	}, &accounts).Error)
 	require.Len(t, accounts, 1)
 	require.Equal(t, "demo-2-nickname", accounts[0].Nickname)
+	require.NoError(t, wrap.Find(func(db *gorm.DB, _ *models.AccountColumns) *gorm.DB {
+		return db
+	}, &accounts).Error)
+	require.Len(t, accounts, 2)
 }
 
 func TestGormWrap_First(t *testing.T) {
@@ -141,7 +154,7 @@ func TestGormWrap_Updates(t *testing.T) {
 	require.Equal(t, newPassword, res.Password)
 }
 
-// TestGormWrap_UpdatesM tests fluent API without AsMap() call
+// TestGormWrap_UpdatesM tests updates accepting ColumnValueMap without explicit AsMap()
 // TestGormWrap_UpdatesM 测试流畅的 API，无需调用 AsMap()
 func TestGormWrap_UpdatesM(t *testing.T) {
 	db := tests.NewMemDB(t)
@@ -294,13 +307,13 @@ func TestGormWrap_Creates(t *testing.T) {
 		}
 		require.NoError(t, repo.Creates(&accounts).Error)
 
-		// Verify all records have IDs assigned
-		// 验证所有记录都分配了 ID
+		// Check that creation assigned IDs to the records
+		// 验证每条记录都有已分配的 ID
 		for _, account := range accounts {
 			require.NotZero(t, account.ID)
 		}
 
-		// Verify all records exist in database
+		// Check the three records exist in the database
 		// 验证所有记录都存在于数据库中
 		var count int64
 		require.NoError(t, repo.Modeled().Where(func(db *gorm.DB, cls *models.AccountColumns) *gorm.DB {
@@ -314,8 +327,8 @@ func TestGormWrap_Creates(t *testing.T) {
 	})
 }
 
-// TestGormWrap_CreateInBatches tests batch insert with batch size control
-// TestGormWrap_CreateInBatches 测试带批次大小控制的分批插入
+// TestGormWrap_CreateInBatches tests inserts split into batches of a specified size
+// TestGormWrap_CreateInBatches 测试按指定批次大小分批插入记录
 func TestGormWrap_CreateInBatches(t *testing.T) {
 	tests.NewDBRun(t, func(db *gorm.DB) {
 		must.Done(db.AutoMigrate(&models.Account{}))
@@ -330,13 +343,13 @@ func TestGormWrap_CreateInBatches(t *testing.T) {
 		}
 		require.NoError(t, repo.CreateInBatches(accounts, 3).Error)
 
-		// Verify all records have IDs assigned
-		// 验证所有记录都分配了 ID
+		// Check each batch's records received IDs
+		// 验证每条记录都有已分配的 ID
 		for _, account := range accounts {
 			require.NotZero(t, account.ID)
 		}
 
-		// Verify all records exist in database
+		// Check the database contains the ten inserted accounts
 		// 验证所有记录都存在于数据库中
 		usernames := make([]string, len(accounts))
 		for i, account := range accounts {
@@ -393,7 +406,9 @@ func TestGormWrap_Clauses_Saves_Returning(t *testing.T) {
 			newAccount(username2),
 		}
 		res := repo.Clauses(
-			clause.OnConflict{DoNothing: true},
+			clause.OnConflict{
+				DoNothing: true,
+			},
 			clause.Returning{},
 		).Saves(&accounts)
 		require.NoError(t, res.Error)
@@ -405,7 +420,7 @@ func TestGormWrap_Clauses_Saves_Returning(t *testing.T) {
 	})
 }
 
-// TestGormWrap_Saves tests batch insert or update of multiple records
+// TestGormWrap_Saves tests creating records in a batch, then saving updated nicknames
 // TestGormWrap_Saves 测试批量插入或更新多条记录
 func TestGormWrap_Saves(t *testing.T) {
 	tests.NewDBRun(t, func(db *gorm.DB) {
@@ -433,7 +448,7 @@ func TestGormWrap_Saves(t *testing.T) {
 		accounts[1].Nickname = newNickname1
 		require.NoError(t, repo.Saves(&accounts).Error)
 
-		// Verify updates
+		// Check that saving changed both nicknames
 		// 验证更新
 		var res0 models.Account
 		require.NoError(t, repo.First(func(db *gorm.DB, cls *models.AccountColumns) *gorm.DB {
@@ -513,6 +528,69 @@ func TestGormWrap_DeleteM(t *testing.T) {
 	})
 }
 
+// TestGormWrap_CombinedOr tests UpdatesC and DeleteM with OR conditions written with Qx
+// TestGormWrap_CombinedOr 测试 UpdatesC 和 DeleteM 里用 Qx 写“或者”条件
+func TestGormWrap_CombinedOr(t *testing.T) {
+	db := tests.NewMemDB(t)
+	defer rese.F0(rese.P1(db.DB()).Close)
+	createDemoAccounts(t, db)
+
+	wrap := gormrepo.NewGormWrap(gormrepo.Use(db, &models.Account{}))
+	var demo1 models.Account
+	require.NoError(t, wrap.First(func(db *gorm.DB, cls *models.AccountColumns) *gorm.DB {
+		return db.Where(cls.Username.Eq("demo-1-username"))
+	}, &demo1).Error)
+
+	t.Run("case-1", func(t *testing.T) {
+		result := wrap.UpdatesC(&demo1, func(db *gorm.DB, cls *models.AccountColumns) *gorm.DB {
+			return db.Scopes(cls.Username.Qx("=?", "demo-2-username").OR(cls.Username.Qx("=?", "demo-1-username")).Scope())
+		}, func(cls *models.AccountColumns) gormcnm.ColumnValueMap {
+			return cls.Kw(cls.Nickname.Kv("changed"))
+		})
+		require.NoError(t, result.Error)
+		require.Equal(t, int64(1), result.RowsAffected)
+	})
+
+	t.Run("case-2", func(t *testing.T) {
+		result := wrap.DeleteM(&demo1, func(db *gorm.DB, cls *models.AccountColumns) *gorm.DB {
+			return db.Scopes(cls.Username.Qx("=?", "demo-2-username").OR(cls.Username.Qx("=?", "demo-1-username")).Scope())
+		})
+		require.NoError(t, result.Error)
+		require.Equal(t, int64(1), result.RowsAffected)
+	})
+}
+
+// TestGormWrap_PrimaryKeyRequired tests the guard against changing rows by the where conditions alone when the object has no ID
+// This checks the guard and is not a usage sample: in practice pass an object with its ID set, see TestGormWrap_UpdatesC
+//
+// TestGormWrap_PrimaryKeyRequired 测试对象没有 ID 时的保护：返回错误，不会只凭 where 条件去更新和删除
+// 这里检查的是保护，不是用法示例：实际使用时传带 ID 的对象，写法见 TestGormWrap_UpdatesC
+func TestGormWrap_PrimaryKeyRequired(t *testing.T) {
+	db := tests.NewMemDB(t)
+	defer rese.F0(rese.P1(db.DB()).Close)
+	createDemoAccounts(t, db)
+
+	wrap := gormrepo.NewGormWrap(gormrepo.Use(db, &models.Account{}))
+
+	t.Run("case-1", func(t *testing.T) {
+		result := wrap.UpdatesC(&models.Account{}, func(db *gorm.DB, cls *models.AccountColumns) *gorm.DB {
+			return db.Where(cls.Username.Eq("demo-1-username"))
+		}, func(cls *models.AccountColumns) gormcnm.ColumnValueMap {
+			return cls.Kw(cls.Nickname.Kv("changed"))
+		})
+		require.ErrorIs(t, result.Error, gorm.ErrPrimaryKeyRequired)
+		require.Equal(t, int64(0), result.RowsAffected)
+	})
+
+	t.Run("case-2", func(t *testing.T) {
+		result := wrap.DeleteM(&models.Account{}, func(db *gorm.DB, cls *models.AccountColumns) *gorm.DB {
+			return db.Where(cls.Username.Eq("demo-1-username"))
+		})
+		require.ErrorIs(t, result.Error, gorm.ErrPrimaryKeyRequired)
+		require.Equal(t, int64(0), result.RowsAffected)
+	})
+}
+
 func TestGormWrap_Unscoped(t *testing.T) {
 	tests.NewDBRun(t, func(db *gorm.DB) {
 		must.Done(db.AutoMigrate(&models.Account{}))
@@ -554,7 +632,7 @@ func TestGormWrap_Unscoped(t *testing.T) {
 	})
 }
 
-// TestGormWrap_Clauses tests Clauses method for upsert operations
+// TestGormWrap_Clauses tests upserts configured with Clauses
 // TestGormWrap_Clauses 测试 Clauses 方法的 upsert 操作
 func TestGormWrap_Clauses(t *testing.T) {
 	tests.NewDBRun(t, func(db *gorm.DB) {
@@ -581,11 +659,13 @@ func TestGormWrap_Clauses(t *testing.T) {
 		}
 		cls := account2.Columns()
 		require.NoError(t, repo.Clauses(clause.OnConflict{
-			Columns:   []clause.Column{{Name: cls.Username.Name()}},
+			Columns: []clause.Column{{
+				Name: cls.Username.Name(),
+			}},
 			DoUpdates: clause.AssignmentColumns([]string{cls.Nickname.Name()}),
 		}).Create(account2).Error)
 
-		// Verify the nickname was updated
+		// Check the conflict update set the nickname
 		// 验证 nickname 已被更新
 		var res models.Account
 		require.NoError(t, repo.First(func(db *gorm.DB, cls *models.AccountColumns) *gorm.DB {
@@ -597,7 +677,7 @@ func TestGormWrap_Clauses(t *testing.T) {
 	})
 }
 
-// TestGormWrap_Clause tests Clause method for type-safe upsert operations
+// TestGormWrap_Clause tests type-safe upserts with Clause
 // TestGormWrap_Clause 测试 Clause 方法的类型安全 upsert 操作
 func TestGormWrap_Clause(t *testing.T) {
 	tests.NewDBRun(t, func(db *gorm.DB) {
@@ -624,12 +704,14 @@ func TestGormWrap_Clause(t *testing.T) {
 		}
 		require.NoError(t, repo.Clause(func(cls *models.AccountColumns) clause.Expression {
 			return clause.OnConflict{
-				Columns:   []clause.Column{{Name: cls.Username.Name()}},
+				Columns: []clause.Column{{
+					Name: cls.Username.Name(),
+				}},
 				DoUpdates: clause.AssignmentColumns([]string{cls.Nickname.Name()}),
 			}
 		}).Create(account2).Error)
 
-		// Verify the nickname was updated
+		// Check the nickname resulting from Clause
 		// 验证 nickname 已被更新
 		var res models.Account
 		require.NoError(t, repo.First(func(db *gorm.DB, cls *models.AccountColumns) *gorm.DB {
@@ -663,7 +745,9 @@ func TestGormWrap_Clauses_Creates_Returning(t *testing.T) {
 			newAccount(username3),
 		}
 		res := repo.Clauses(
-			clause.OnConflict{DoNothing: true},
+			clause.OnConflict{
+				DoNothing: true,
+			},
 			clause.Returning{},
 		).Creates(&accounts)
 		require.NoError(t, res.Error)
@@ -677,7 +761,7 @@ func TestGormWrap_Clauses_Creates_Returning(t *testing.T) {
 	})
 }
 
-// TestGormWrap_Clause_Creates tests Clause + Creates for batch upsert operations
+// TestGormWrap_Clause_Creates tests Clause and Creates in batch upserts
 // TestGormWrap_Clause_Creates 测试 Clause + Creates 的批量 upsert 操作
 func TestGormWrap_Clause_Creates(t *testing.T) {
 	tests.NewDBRun(t, func(db *gorm.DB) {
@@ -694,9 +778,21 @@ func TestGormWrap_Clause_Creates(t *testing.T) {
 		// First create some accounts
 		// 首先创建一些账户
 		accounts := []*models.Account{
-			{Username: uuid.New().String(), Password: uuid.New().String(), Nickname: preNick1},
-			{Username: uuid.New().String(), Password: uuid.New().String(), Nickname: preNick2},
-			{Username: uuid.New().String(), Password: uuid.New().String(), Nickname: preNick3},
+			{
+				Username: uuid.New().String(),
+				Password: uuid.New().String(),
+				Nickname: preNick1,
+			},
+			{
+				Username: uuid.New().String(),
+				Password: uuid.New().String(),
+				Nickname: preNick2,
+			},
+			{
+				Username: uuid.New().String(),
+				Password: uuid.New().String(),
+				Nickname: preNick3,
+			},
 		}
 		require.NoError(t, repo.Creates(&accounts).Error)
 
@@ -707,18 +803,32 @@ func TestGormWrap_Clause_Creates(t *testing.T) {
 		// Batch upsert with Clause - update nicknames
 		// 使用 Clause 进行批量 upsert - 更新 nicknames
 		upsertAccounts := []*models.Account{
-			{Username: accounts[0].Username, Password: uuid.New().String(), Nickname: newNick1},
-			{Username: accounts[1].Username, Password: uuid.New().String(), Nickname: newNick2},
-			{Username: uuid.New().String(), Password: uuid.New().String(), Nickname: newNick4},
+			{
+				Username: accounts[0].Username,
+				Password: uuid.New().String(),
+				Nickname: newNick1,
+			},
+			{
+				Username: accounts[1].Username,
+				Password: uuid.New().String(),
+				Nickname: newNick2,
+			},
+			{
+				Username: uuid.New().String(),
+				Password: uuid.New().String(),
+				Nickname: newNick4,
+			},
 		}
 		require.NoError(t, repo.Clause(func(cls *models.AccountColumns) clause.Expression {
 			return clause.OnConflict{
-				Columns:   []clause.Column{{Name: cls.Username.Name()}},
+				Columns: []clause.Column{{
+					Name: cls.Username.Name(),
+				}},
 				DoUpdates: clause.AssignmentColumns([]string{cls.Nickname.Name()}),
 			}
 		}).Creates(&upsertAccounts).Error)
 
-		// Verify updates
+		// Check the records updated in this batch
 		// 验证更新结果
 		var res1 models.Account
 		require.NoError(t, repo.First(func(db *gorm.DB, cls *models.AccountColumns) *gorm.DB {
@@ -733,7 +843,7 @@ func TestGormWrap_Clause_Creates(t *testing.T) {
 		}, &res2).Error)
 		require.Equal(t, newNick2, res2.Nickname)
 
-		// Verify new insert
+		// Check the account added in this batch
 		// 验证新插入的记录
 		var res4 models.Account
 		require.NoError(t, repo.First(func(db *gorm.DB, cls *models.AccountColumns) *gorm.DB {
@@ -741,7 +851,7 @@ func TestGormWrap_Clause_Creates(t *testing.T) {
 		}, &res4).Error)
 		require.Equal(t, newNick4, res4.Nickname)
 
-		// Verify original account not affected
+		// Check the account outside the upsert batch keeps its nickname
 		// 验证原始账户未受影响
 		var res3 models.Account
 		require.NoError(t, repo.First(func(db *gorm.DB, cls *models.AccountColumns) *gorm.DB {
@@ -762,20 +872,39 @@ func TestGormWrap_DerivedWrapReuse(t *testing.T) {
 
 	wrap := gormrepo.NewGormWrap(gormrepo.Use(db, &models.Account{}))
 
-	for name, derived := range map[string]*gormrepo.GormWrap[models.Account, *models.AccountColumns]{
-		"modeled":  wrap.Modeled(),
-		"unscoped": wrap.Unscoped(),
-		"clauses":  wrap.Clauses(clause.Locking{Strength: "UPDATE"}),
-	} {
-		t.Run(name, func(t *testing.T) {
-			for _, username := range []string{"demo-1-username", "demo-2-username"} {
-				var accounts []*models.Account
-				require.NoError(t, derived.Find(func(db *gorm.DB, cls *models.AccountColumns) *gorm.DB {
-					return db.Where(cls.Username.Eq(username))
-				}, &accounts).Error)
-				require.Len(t, accounts, 1)
-				require.Equal(t, username, accounts[0].Username)
-			}
-		})
+	demo1 := func(db *gorm.DB, cls *models.AccountColumns) *gorm.DB {
+		return db.Where(cls.Username.Eq("demo-1-username"))
 	}
+	demo2 := func(db *gorm.DB, cls *models.AccountColumns) *gorm.DB {
+		return db.Where(cls.Username.Eq("demo-2-username"))
+	}
+
+	t.Run("case-1", func(t *testing.T) {
+		modeled := wrap.Modeled()
+		var account1, account2 models.Account
+		require.NoError(t, modeled.First(demo1, &account1).Error)
+		require.Equal(t, "demo-1-username", account1.Username)
+		require.NoError(t, modeled.First(demo2, &account2).Error)
+		require.Equal(t, "demo-2-username", account2.Username)
+	})
+
+	t.Run("case-2", func(t *testing.T) {
+		unscoped := wrap.Unscoped()
+		var account1, account2 models.Account
+		require.NoError(t, unscoped.First(demo1, &account1).Error)
+		require.Equal(t, "demo-1-username", account1.Username)
+		require.NoError(t, unscoped.First(demo2, &account2).Error)
+		require.Equal(t, "demo-2-username", account2.Username)
+	})
+
+	t.Run("case-3", func(t *testing.T) {
+		locking := wrap.Clauses(clause.Locking{
+			Strength: clause.LockingStrengthUpdate,
+		})
+		var account1, account2 models.Account
+		require.NoError(t, locking.First(demo1, &account1).Error)
+		require.Equal(t, "demo-1-username", account1.Username)
+		require.NoError(t, locking.First(demo2, &account2).Error)
+		require.Equal(t, "demo-2-username", account2.Username)
+	})
 }

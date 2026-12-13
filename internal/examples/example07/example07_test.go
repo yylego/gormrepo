@@ -37,11 +37,31 @@ func TestMain(m *testing.M) {
 
 	done.Done(db.AutoMigrate(&models.Score{}))
 	done.Done(db.Create([]*models.Score{
-		{StudentName: "Alice", Subject: "math", Points: 90},
-		{StudentName: "Bob", Subject: "math", Points: 70},
-		{StudentName: "Chloe", Subject: "math", Points: 80},
-		{StudentName: "Alice", Subject: "music", Points: 60},
-		{StudentName: "Bob", Subject: "music", Points: 100},
+		{
+			StudentName: "Alice",
+			Subject:     "math",
+			Points:      90,
+		},
+		{
+			StudentName: "Bob",
+			Subject:     "math",
+			Points:      70,
+		},
+		{
+			StudentName: "Chloe",
+			Subject:     "math",
+			Points:      80,
+		},
+		{
+			StudentName: "Alice",
+			Subject:     "music",
+			Points:      60,
+		},
+		{
+			StudentName: "Bob",
+			Subject:     "music",
+			Points:      100,
+		},
 	}).Error)
 
 	caseDB = db
@@ -75,9 +95,18 @@ func TestScan(t *testing.T) {
 	})
 	require.NoError(t, err)
 	require.Equal(t, []nameAndPoints{
-		{StudentName: "Alice", Points: 90},
-		{StudentName: "Chloe", Points: 80},
-		{StudentName: "Bob", Points: 70},
+		{
+			StudentName: "Alice",
+			Points:      90,
+		},
+		{
+			StudentName: "Chloe",
+			Points:      80,
+		},
+		{
+			StudentName: "Bob",
+			Points:      70,
+		},
 	}, rows)
 }
 
@@ -105,8 +134,20 @@ func TestScanList(t *testing.T) {
 	})
 	require.NoError(t, err)
 	require.Equal(t, []models.SubjectStat{
-		{Subject: "math", ScoreCount: 3, PointsSum: 240, PointsHigh: 90, PointsAvg: 80},
-		{Subject: "music", ScoreCount: 2, PointsSum: 160, PointsHigh: 100, PointsAvg: 80},
+		{
+			Subject:    "math",
+			ScoreCount: 3,
+			PointsSum:  240,
+			PointsHigh: 90,
+			PointsAvg:  80,
+		},
+		{
+			Subject:    "music",
+			ScoreCount: 2,
+			PointsSum:  160,
+			PointsHigh: 100,
+			PointsAvg:  80,
+		},
 	}, stats)
 }
 
@@ -123,5 +164,11 @@ func TestScanItem(t *testing.T) {
 		)).Where(cls.Subject.Eq("music")).Group(cls.Subject.Name())
 	})
 	require.NoError(t, err)
-	require.Equal(t, models.SubjectStat{Subject: "music", ScoreCount: 2, PointsSum: 160, PointsHigh: 100, PointsAvg: 80}, stat)
+	require.Equal(t, models.SubjectStat{
+		Subject:    "music",
+		ScoreCount: 2,
+		PointsSum:  160,
+		PointsHigh: 100,
+		PointsAvg:  80,
+	}, stat)
 }

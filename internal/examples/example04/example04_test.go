@@ -1,9 +1,11 @@
 // Package example04_test shows sorting and paging
 // FindO sorts, FindN takes the first N, FindPage / FindPageAndCount page with a Pagination, FindC pages with a custom callback
+// NewPagination builds the Pagination from a page and a page size, and PageCount gives the count of pages
 // Each one takes the ordering as a required param, since the first N rows and the pages are not stable without ORDER BY
 //
 // example04_test 演示排序与分页
 // FindO 排序，FindN 取前 N 条，FindPage / FindPageAndCount 按 Pagination 分页，FindC 用自定义回调分页
+// NewPagination 用页码和每页条数构造 Pagination，PageCount 算出总页数
 // 这几个方法都把排序作为必填参数，因为取前 N 条或分页时不排序，拿到的行不稳定
 package example04_test
 
@@ -37,12 +39,36 @@ func TestMain(m *testing.M) {
 
 	done.Done(db.AutoMigrate(&models.Student{}))
 	done.Done(db.Create([]*models.Student{
-		{Name: "Alice", Grade: "grade-1", Score: 90},
-		{Name: "Bob", Grade: "grade-1", Score: 75},
-		{Name: "Chloe", Grade: "grade-1", Score: 90},
-		{Name: "David", Grade: "grade-1", Score: 60},
-		{Name: "Eric", Grade: "grade-1", Score: 85},
-		{Name: "Frank", Grade: "grade-2", Score: 95},
+		{
+			Name:  "Alice",
+			Grade: "grade-1",
+			Score: 90,
+		},
+		{
+			Name:  "Bob",
+			Grade: "grade-1",
+			Score: 75,
+		},
+		{
+			Name:  "Chloe",
+			Grade: "grade-1",
+			Score: 90,
+		},
+		{
+			Name:  "David",
+			Grade: "grade-1",
+			Score: 60,
+		},
+		{
+			Name:  "Eric",
+			Grade: "grade-1",
+			Score: 85,
+		},
+		{
+			Name:  "Frank",
+			Grade: "grade-2",
+			Score: 95,
+		},
 	}).Error)
 
 	caseDB = db
@@ -100,7 +126,10 @@ func TestFindPage(t *testing.T) {
 		func(cls *models.StudentColumns) gormcnm.Ordering {
 			return cls.Score.Ob("desc").Ob(cls.Name.Ob("asc"))
 		},
-		&gormrepo.Pagination{Limit: 2, Offset: 2},
+		&gormrepo.Pagination{
+			Limit:  2,
+			Offset: 2,
+		},
 	)
 	require.NoError(t, err)
 	require.Equal(t, []string{"Eric", "Bob"}, namesOf(students))
@@ -116,11 +145,38 @@ func TestFindPageAndCount(t *testing.T) {
 		func(cls *models.StudentColumns) gormcnm.Ordering {
 			return cls.Score.Ob("desc").Ob(cls.Name.Ob("asc"))
 		},
-		&gormrepo.Pagination{Limit: 2, Offset: 4},
+		&gormrepo.Pagination{
+			Limit:  2,
+			Offset: 4,
+		},
 	)
 	require.NoError(t, err)
 	require.Equal(t, []string{"David"}, namesOf(students))
 	require.Equal(t, int64(5), count)
+}
+
+func TestNewPagination(t *testing.T) {
+	// NewPagination takes the page (counted from 1) and the page size, which is what a client sends
+	// It gives an error when one of them is below 1, such as when the client leaves it out
+	//
+	// NewPagination 收页码（从 1 开始）和每页条数，正是客户端传来的两个数
+	// 其中一个小于 1 时返回错误，例如客户端没填
+	page, err := gormrepo.NewPagination(3, 2)
+	require.NoError(t, err)
+
+	students, count, err := studentRepo.With(t.Context(), caseDB).FindPageAndCount(
+		func(db *gorm.DB, cls *models.StudentColumns) *gorm.DB {
+			return db.Where(cls.Grade.Eq("grade-1"))
+		},
+		func(cls *models.StudentColumns) gormcnm.Ordering {
+			return cls.Score.Ob("desc").Ob(cls.Name.Ob("asc"))
+		},
+		page,
+	)
+	require.NoError(t, err)
+	require.Equal(t, []string{"David"}, namesOf(students))
+	require.Equal(t, int64(5), count)
+	require.Equal(t, int64(3), page.PageCount(count)) // 5 rows, 2 each page, 3 pages // 共 5 条，每页 2 条，共 3 页
 }
 
 func TestFindC(t *testing.T) {

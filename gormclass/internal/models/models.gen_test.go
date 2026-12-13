@@ -1,11 +1,13 @@
 package models
 
 import (
+	"reflect"
 	"testing"
 
 	"github.com/yylego/gormcngen"
 	"github.com/yylego/osexistpath/osmustexist"
 	"github.com/yylego/runpath/runtestpath"
+	"gorm.io/gorm"
 )
 
 //go:generate go test -run ^TestGenerateModels$ -tags=gormcngen_generate
@@ -15,7 +17,8 @@ func TestGenerateModels(t *testing.T) {
 	t.Log(absPath)
 
 	// Configure generation options, UseTable / UsePlain need TableColumns
-	options := gormcngen.NewOptions()
+	// Nested columns group the ones of gorm.Model as ModelColumns
+	options := gormcngen.NewOptions().WithNestedColumns(true)
 
 	// Define models to process
 	models := []any{
@@ -25,6 +28,9 @@ func TestGenerateModels(t *testing.T) {
 
 	// Create config and generate
 	cfg := gormcngen.NewConfigs(models, options, absPath)
+	cfg.WithNestedTypeNames(map[reflect.Type]string{
+		reflect.TypeFor[gorm.Model](): "ModelColumns",
+	})
 	cfg.WithGoBuildDirective(gormcngen.DirectiveSkipGenerate)
 	cfg.Gen()
 }

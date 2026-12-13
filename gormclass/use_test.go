@@ -24,8 +24,14 @@ func TestUse(t *testing.T) {
 	defer rese.F0(rese.P1(db.DB()).Close)
 
 	done.Done(db.AutoMigrate(&models.Example{}))
-	require.NoError(t, db.Create(&models.Example{Name: "aaa", Age: 1}).Error)
-	require.NoError(t, db.Create(&models.Example{Name: "bbb", Age: 2}).Error)
+	require.NoError(t, db.Create(&models.Example{
+		Name: "aaa",
+		Age:  1,
+	}).Error)
+	require.NoError(t, db.Create(&models.Example{
+		Name: "bbb",
+		Age:  2,
+	}).Error)
 
 	// Use gives the object and its columns at once, then the find uses both
 	// Use 一次拿到模型和它的列，查询里两个都用上

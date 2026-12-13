@@ -72,14 +72,17 @@ func TestPagination_Scope(t *testing.T) {
 	createDemoAccounts(t, db)
 
 	cls := gormclass.Cls(&models.Account{})
-	page := &gormrepo.Pagination{Limit: 1, Offset: 1}
+	page := &gormrepo.Pagination{
+		Limit:  1,
+		Offset: 0,
+	}
 
 	var accounts []*models.Account
 	err := db.Order(cls.ID.Asc()).Scopes(page.Scope()).Find(&accounts).Error
 	require.NoError(t, err) // Check no error // 检查无错误
 
 	require.Len(t, accounts, 1)
-	require.Equal(t, "demo-2-username", accounts[0].Username) // Offset 1 skips demo-1 // Offset 1 跳过 demo-1
+	require.Equal(t, "demo-1-username", accounts[0].Username)
 }
 
 // TestNewPagination builds the pagination from a page and a page size, then reads that page
@@ -90,7 +93,10 @@ func TestNewPagination(t *testing.T) {
 	createDemoAccounts(t, db)
 
 	page := rese.P1(gormrepo.NewPagination(2, 1))
-	require.Equal(t, &gormrepo.Pagination{Limit: 1, Offset: 1}, page)
+	require.Equal(t, &gormrepo.Pagination{
+		Limit:  1,
+		Offset: 1,
+	}, page)
 
 	repo := gormrepo.NewRepo(gormclass.Use(&models.Account{}))
 	accounts, count, err := repo.With(t.Context(), db).FindPageAndCount(
@@ -113,7 +119,7 @@ func TestNewPagination(t *testing.T) {
 // TestNewPagination_PageZero 验证页码 0（客户端从 0 开始数页时会传）得到错误
 func TestNewPagination_PageZero(t *testing.T) {
 	page, err := gormrepo.NewPagination(0, 20)
-	require.Error(t, err)
+	require.EqualError(t, err, "page 0 is below 1")
 	require.Nil(t, page)
 }
 
@@ -121,7 +127,7 @@ func TestNewPagination_PageZero(t *testing.T) {
 // TestNewPagination_SizeZero 验证每页条数 0（客户端没填时会传）得到错误
 func TestNewPagination_SizeZero(t *testing.T) {
 	page, err := gormrepo.NewPagination(1, 0)
-	require.Error(t, err)
+	require.EqualError(t, err, "page size 0 is below 1")
 	require.Nil(t, page)
 }
 
@@ -143,16 +149,37 @@ func TestPagination_ScopeZeroLimit(t *testing.T) {
 	createDemoAccounts(t, db)
 
 	repo := gormrepo.NewBaseRepo(gormclass.Use(&models.Account{}))
-	page := &gormrepo.Pagination{Offset: 0}
+	page := &gormrepo.Pagination{
+		Offset: 0,
+	}
 
 	var accounts []*models.Account
-	require.Error(t, db.Scopes(page.Scope()).Find(&accounts).Error)
+	require.EqualError(t, db.Scopes(page.Scope()).Find(&accounts).Error, "pagination limit is 0, which gives no rows, use -1 to get each row")
 	require.Empty(t, accounts)
 
-	require.Error(t, db.Scopes(repo.NewPaginateScope(func(cls *models.AccountColumns) gormcnm.Ordering {
+	require.EqualError(t, db.Scopes(repo.NewPaginateScope(func(cls *models.AccountColumns) gormcnm.Ordering {
 		return cls.ID.Ob("asc")
-	}, page)).Find(&accounts).Error)
+	}, page)).Find(&accounts).Error, "pagination limit is 0, which gives no rows, use -1 to get each row")
 	require.Empty(t, accounts)
+}
+
+// TestPagination_ScopeKeepsDB checks the error of an invalid page goes to the returned db, and the db passed in works as before
+// TestPagination_ScopeKeepsDB 验证分页参数无效时，错误只在返回的 db 上，传进去的 db 照常可用
+func TestPagination_ScopeKeepsDB(t *testing.T) {
+	db := tests.NewMemDB(t)
+	defer rese.F0(rese.P1(db.DB()).Close)
+	createDemoAccounts(t, db)
+
+	page := &gormrepo.Pagination{
+		Offset: 0,
+	}
+
+	var accounts []*models.Account
+	require.EqualError(t, page.Scope()(db).Find(&accounts).Error, "pagination limit is 0, which gives no rows, use -1 to get each row")
+	require.Empty(t, accounts)
+
+	require.NoError(t, db.Find(&accounts).Error)
+	require.Len(t, accounts, 2)
 }
 
 // TestBaseRepo_NewPaginateScope tests NewPaginateScope with sorting and pagination

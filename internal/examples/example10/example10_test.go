@@ -28,6 +28,8 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 	"github.com/yylego/done"
+	"github.com/yylego/gormcnm"
+	"github.com/yylego/gormrepo"
 	"github.com/yylego/gormrepo/gormclass"
 	"github.com/yylego/gormrepo/gormjoin"
 	"github.com/yylego/gormrepo/gormtablerepo"
@@ -48,9 +50,18 @@ var (
 // expected is the rows both ways give
 // expected 是两种做法都应该查出的结果
 var expected = []models.StudentClass{
-	{StudentName: "Alice", ClassRoom: "room-101"},
-	{StudentName: "Bob", ClassRoom: "room-102"},
-	{StudentName: "Chloe", ClassRoom: ""}, // not in a class yet // 还没分班
+	{
+		StudentName: "Alice",
+		ClassRoom:   "room-101",
+	},
+	{
+		StudentName: "Bob",
+		ClassRoom:   "room-102",
+	},
+	{
+		StudentName: "Chloe",
+		ClassRoom:   "",
+	}, // not in a class yet // 还没分班
 }
 
 func TestMain(m *testing.M) {
@@ -61,11 +72,28 @@ func TestMain(m *testing.M) {
 	defer rese.F0(rese.P1(db.DB()).Close)
 
 	done.Done(db.AutoMigrate(&models.Class{}, &models.Student{}))
-	done.Done(db.Create([]*models.Class{{ID: 1, Room: "room-101"}, {ID: 2, Room: "room-102"}}).Error)
+	done.Done(db.Create([]*models.Class{{
+		ID:   1,
+		Room: "room-101",
+	}, {
+		ID:   2,
+		Room: "room-102",
+	}}).Error)
 	done.Done(db.Create([]*models.Student{
-		{ID: 1, Name: "Alice", ClassID: 1},
-		{ID: 2, Name: "Bob", ClassID: 2},
-		{ID: 3, Name: "Chloe"},
+		{
+			ID:      1,
+			Name:    "Alice",
+			ClassID: 1,
+		},
+		{
+			ID:      2,
+			Name:    "Bob",
+			ClassID: 2,
+		},
+		{
+			ID:   3,
+			Name: "Chloe",
+		},
 	}).Error)
 
 	caseDB = db
@@ -82,13 +110,40 @@ func TestPreload(t *testing.T) {
 	// 嵌套的对象要自己展开成结果行
 	rows := make([]models.StudentClass, 0, len(students))
 	for _, student := range students {
-		row := models.StudentClass{StudentName: student.Name}
+		row := models.StudentClass{
+			StudentName: student.Name,
+		}
 		if student.Class != nil {
 			row.ClassRoom = student.Class.Room
 		}
 		rows = append(rows, row)
 	}
 	require.Equal(t, expected, rows)
+}
+
+func TestFindPageAndCountWithPreload(t *testing.T) {
+	repo := gormrepo.NewGormRepo(caseDB, &models.StudentWithClass{}, (&models.Student{}).Columns())
+	page, count, err := repo.FindPageAndCount(
+		func(db *gorm.DB, cls *models.StudentColumns) *gorm.DB {
+			return db.Preload("Class").Where(cls.ClassID.Gt(0))
+		},
+		func(cls *models.StudentColumns) gormcnm.Ordering { return cls.ID.Ob("asc") },
+		&gormrepo.Pagination{
+			Limit:  1,
+			Offset: 1,
+		},
+	)
+	require.NoError(t, err)
+	require.Equal(t, int64(2), count)
+	require.Equal(t, []*models.StudentWithClass{{
+		ID:      2,
+		Name:    "Bob",
+		ClassID: 2,
+		Class: &models.Class{
+			ID:   2,
+			Room: "room-102",
+		},
+	}}, page)
 }
 
 func TestJoin(t *testing.T) {

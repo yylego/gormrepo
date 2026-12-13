@@ -12,7 +12,7 @@ type ColumnsInterface[CLS any] interface {
 }
 
 // ColumnsWithTableNameInterface is ColumnsInterface plus the TableName method
-// ColumnsWithTableNameInterface 在 ColumnsInterface 之上，再要求有 TableName 方法
+// ColumnsWithTableNameInterface 除要求满足 ColumnsInterface 外，还要求有 TableName 方法
 type ColumnsWithTableNameInterface[CLS any] interface {
 	schema.Tabler
 	ColumnsInterface[CLS]
@@ -25,7 +25,7 @@ type TableColumnsInterface[CLS any] interface {
 }
 
 // TableColumnsWithTableNameInterface is TableColumnsInterface plus the TableName method
-// TableColumnsWithTableNameInterface 在 TableColumnsInterface 之上，再要求有 TableName 方法
+// TableColumnsWithTableNameInterface 除要求满足 TableColumnsInterface 外，还要求有 TableName 方法
 type TableColumnsWithTableNameInterface[CLS any] interface {
 	schema.Tabler
 	TableColumnsInterface[CLS]

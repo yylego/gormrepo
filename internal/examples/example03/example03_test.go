@@ -1,7 +1,7 @@
-// Package example03_test shows AND / OR / NOT conditions and reusable scopes
+// Package example03_test shows AND / OR / NOT conditions, a nested SELECT in IN (?), and reusable scopes
 // cls.Qx wraps one condition, then AND / OR / NOT combine conditions with the parentheses in place
 //
-// example03_test 演示 AND / OR / NOT 组合条件和可复用的 scope
+// example03_test 演示 AND / OR / NOT 组合条件、IN (?) 里的子查询和可复用的 scope
 // cls.Qx 包住一个条件，再用 AND / OR / NOT 组合，括号自动加好
 package example03_test
 
@@ -35,10 +35,26 @@ func TestMain(m *testing.M) {
 
 	done.Done(db.AutoMigrate(&models.Student{}))
 	done.Done(db.Create([]*models.Student{
-		{Name: "Alice", Age: 18, Grade: "grade-1"},
-		{Name: "Bob", Age: 19, Grade: "grade-1"},
-		{Name: "Chloe", Age: 20, Grade: "grade-2"},
-		{Name: "David", Age: 21, Grade: "grade-2"},
+		{
+			Name:  "Alice",
+			Age:   18,
+			Grade: "grade-1",
+		},
+		{
+			Name:  "Bob",
+			Age:   19,
+			Grade: "grade-1",
+		},
+		{
+			Name:  "Chloe",
+			Age:   20,
+			Grade: "grade-2",
+		},
+		{
+			Name:  "David",
+			Age:   21,
+			Grade: "grade-2",
+		},
 	}).Error)
 
 	caseDB = db
@@ -78,6 +94,20 @@ func TestNot(t *testing.T) {
 	require.Equal(t, []string{"Chloe", "David"}, findNames(t, func(db *gorm.DB, cls *models.StudentColumns) *gorm.DB {
 		qx := cls.Qx(cls.Grade.Eq("grade-1")).NOT()
 		return db.Where(qx.Qs(), qx.Args()...)
+	}))
+}
+
+func TestNestedSelect(t *testing.T) {
+	// The students in the same grade as Alice: grade IN (SELECT grade FROM students WHERE name = 'Alice')
+	// Modeled sets the table of the nested SELECT, and Where returns it as a *gorm.DB to put in IN (?)
+	//
+	// 跟 Alice 同年级的学生：grade IN (SELECT grade FROM students WHERE name = 'Alice')
+	// Modeled 给子查询设好表名，Where 把它作为 *gorm.DB 返回，直接放进 IN (?)
+	gradeOfAlice := studentRepo.With(t.Context(), caseDB).Modeled().Where(func(db *gorm.DB, cls *models.StudentColumns) *gorm.DB {
+		return db.Select(cls.Grade.Name()).Where(cls.Name.Eq("Alice"))
+	})
+	require.Equal(t, []string{"Alice", "Bob"}, findNames(t, func(db *gorm.DB, cls *models.StudentColumns) *gorm.DB {
+		return db.Where(cls.Grade.Name()+" IN (?)", gradeOfAlice)
 	}))
 }
 

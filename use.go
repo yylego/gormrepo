@@ -6,7 +6,7 @@ import (
 )
 
 // Use returns the database(db), model(mod), and associated columns(cls)
-// Convenient function to get all three components in one call
+// Gets these three components in one step
 //
 // Use 返回数据库(db)、模型(mod)和关联的列(cls)
 // 便捷函数，一次调用获取三个组件
@@ -16,7 +16,7 @@ func Use[MOD gormclass.ColumnsInterface[CLS], CLS any](db *gorm.DB, one MOD) (*g
 }
 
 // Umc returns the database(db), model(mod), and associated columns(cls)
-// Alias to Use, provides the same function with a shorter name
+// Alias to Use with the same results and a compact name
 //
 // Umc 返回数据库(db)、模型(mod)和关联的列(cls)
 // 是 Use 的别名，以更短的名称提供相同功能

@@ -160,10 +160,17 @@ accounts, err := repo.With(ctx, db).FindPage(
     func(cls *AccountColumns) gormcnm.Ordering {
         return cls.ID.Ob("DESC")
     },
-    &gormrepo.Pagination{Limit: 10, Offset: 0},
+    &gormrepo.Pagination{
+        Limit:  10,
+        Offset: 0,
+    },
 )
 
-// gormrepo - FindPageAndCount
+// gormrepo - FindPageAndCount (page 3 at size 20 gives offset 40)
+page, err := gormrepo.NewPagination(3, 20)
+if err != nil {
+    return err
+}
 accounts, count, err := repo.With(ctx, db).FindPageAndCount(
     func(db *gorm.DB, cls *AccountColumns) *gorm.DB {
         return db.Where(cls.Age.Between(18, 65))
@@ -171,12 +178,11 @@ accounts, count, err := repo.With(ctx, db).FindPageAndCount(
     func(cls *AccountColumns) gormcnm.Ordering {
         return cls.ID.Ob("DESC")
     },
-    &gormrepo.Pagination{Limit: 10, Offset: 0},
+    page,
 )
-
-// gormrepo - NewPagination (from a page, counted from 1, and a page size; page 3 at size 20 is Limit 20, Offset 40)
-page, err := gormrepo.NewPagination(3, 20)
-accounts, count, err := repo.With(ctx, db).FindPageAndCount(where, ordering, page)
+if err != nil {
+    return err
+}
 pageCount := page.PageCount(count) // 41 records make 3 pages
 
 // gormrepo - FindC (the page with a custom paging callback, and the count across pages)
@@ -203,11 +209,14 @@ exist, err := repo.With(ctx, db).Exist(func(db *gorm.DB, cls *AccountColumns) *g
 })
 
 // gormrepo - Pluck (one column, result type comes from the column: []string here)
-names, err := repo.With(ctx, db).Pluck(func(db *gorm.DB, cls *AccountColumns) *gorm.DB {
-    return db.Where(cls.Age.Gte(18))
-}, func(cls *AccountColumns) gormcnm.ColumnName[string] {
-    return cls.Username
-})
+names, err := repo.With(ctx, db).Pluck(
+    func(db *gorm.DB, cls *AccountColumns) *gorm.DB {
+        return db.Where(cls.Age.Gte(18))
+    },
+    func(cls *AccountColumns) gormcnm.ColumnName[string] {
+        return cls.Username
+    },
+)
 
 // Result rows, which are not tables: put them beside the models and generate the columns of them too
 type AccountInfo struct {
@@ -289,40 +298,57 @@ accounts, err := repo.With(ctx, db).Find(func(db *gorm.DB, cls *AccountColumns) 
 
 #### Select Operations
 
-| Method             | Parameters                                            | Returns                  | Description                                             |
-| ------------------ | ----------------------------------------------------- | ------------------------ | ------------------------------------------------------- |
-| `First`            | `where func(db *gorm.DB, cls CLS) *gorm.DB`           | `*MOD, error`            | Find first matching record                              |
-| `FirstE`           | `where func(db *gorm.DB, cls CLS) *gorm.DB`           | `*MOD, *ErrorOrNotExist` | Find first with not-exist indication                    |
-| `Find`             | `where func(db *gorm.DB, cls CLS) *gorm.DB`           | `[]*MOD, error`          | Find matching records                                   |
-| `FindAll`          | (none)                                                | `[]*MOD, error`          | Find each record                                        |
-| `FindN`            | `where, ordering, size`                               | `[]*MOD, error`          | Find the first N matching records                       |
-| `FindO`            | `where, ordering`                                     | `[]*MOD, error`          | Find matching records with ordering                     |
-| `FindC`            | `where, ordering, paging`                             | `[]*MOD, int64, error`   | Page with a custom paging callback, with record count   |
-| `FindPage`         | `where, ordering, pagination`                         | `[]*MOD, error`          | Paginated search                                        |
-| `FindPageAndCount` | `where, ordering, pagination`                         | `[]*MOD, int64, error`   | Paginated search with record count                      |
-| `Count`            | `where func(db *gorm.DB, cls CLS) *gorm.DB`           | `int64, error`           | Count matching records                                  |
-| `Exist`            | `where func(db *gorm.DB, cls CLS) *gorm.DB`           | `bool, error`            | Check if records exist                                  |
-| `Pluck[T]`         | `where, column`                                       | `[]T, error`             | Values of one column                                    |
-| `Scan[T]`          | `where func(db *gorm.DB, cls CLS) *gorm.DB`           | `[]T, error`             | Rows into result struct T                               |
-| `ScanList[RES]`    | `where func(db *gorm.DB, cls CLS, res CLSR) *gorm.DB` | `[]RES, error`           | Result rows with result columns in the callback         |
-| `ScanItem[RES]`    | `where func(db *gorm.DB, cls CLS, res CLSR) *gorm.DB` | `RES, error`             | Just one result row with result columns in the callback |
-| `ScanOne[T]`       | `where func(db *gorm.DB, cls CLS) *gorm.DB`           | `T, error`               | One value, fails unless one row                         |
+| Method             | Parameters                                            | Returns                  | Description                                                                                                            |
+| ------------------ | ----------------------------------------------------- | ------------------------ | ---------------------------------------------------------------------------------------------------------------------- |
+| `First`            | `where func(db *gorm.DB, cls CLS) *gorm.DB`           | `*MOD, error`            | Find first matching record                                                                                             |
+| `FirstE`           | `where func(db *gorm.DB, cls CLS) *gorm.DB`           | `*MOD, *ErrorOrNotExist` | Find first with not-exist indication                                                                                   |
+| `Find`             | `where func(db *gorm.DB, cls CLS) *gorm.DB`           | `[]*MOD, error`          | Find matching records                                                                                                  |
+| `FindAll`          | (none)                                                | `[]*MOD, error`          | Find each record                                                                                                       |
+| `FindN`            | `where, ordering, size`                               | `[]*MOD, error`          | Find the first N matching records. Zero gives an empty slice, -1 removes the limit, and values below -1 give an error. |
+| `FindO`            | `where, ordering`                                     | `[]*MOD, error`          | Find matching records with ordering                                                                                    |
+| `FindC`            | `where, ordering, paging`                             | `[]*MOD, int64, error`   | Page with a custom paging callback, with record count                                                                  |
+| `FindPage`         | `where, ordering, pagination`                         | `[]*MOD, error`          | Paginated search                                                                                                       |
+| `FindPageAndCount` | `where, ordering, pagination`                         | `[]*MOD, int64, error`   | Paginated search with record count                                                                                     |
+| `Count`            | `where func(db *gorm.DB, cls CLS) *gorm.DB`           | `int64, error`           | Count matching records, the same as GORM `Count`: with one column selected, rows where it is `NULL` are left out       |
+| `Exist`            | `where func(db *gorm.DB, cls CLS) *gorm.DB`           | `bool, error`            | Check if the result has a row, keeping `SELECT` and `HAVING`                                                           |
+| `Pluck[T]`         | `where, column`                                       | `[]T, error`             | Values of one column                                                                                                   |
+| `Scan[T]`          | `where func(db *gorm.DB, cls CLS) *gorm.DB`           | `[]T, error`             | Rows into result struct T                                                                                              |
+| `ScanList[RES]`    | `where func(db *gorm.DB, cls CLS, res CLSR) *gorm.DB` | `[]RES, error`           | Result rows with result columns in the callback                                                                        |
+| `ScanItem[RES]`    | `where func(db *gorm.DB, cls CLS, res CLSR) *gorm.DB` | `RES, error`             | Just one result row with result columns in the callback                                                                |
+| `ScanOne[T]`       | `where func(db *gorm.DB, cls CLS) *gorm.DB`           | `T, error`               | One value, fails unless one row                                                                                        |
 
-`ScanList` and `ScanItem` are methods on `GormRepo`. Both require result column definitions (such as `AgeCountColumns`), which can be generated with gormcngen. `ScanItem` returns an error on zero rows and on two rows and up; it does not pick the first row on its own. `Scan` and `ScanOne` do not require result column definitions.
+`ScanList` and `ScanItem` are methods on `GormRepo`. Both require result column definitions (such as `AgeCountColumns`), which can be generated with gormcngen. `ScanItem` returns an error on zero rows or more than one row. `Scan` and `ScanOne` work without result column definitions.
 
 How to pass the ordering: the methods that take the first N rows / a page (`FindN`, `FindPage`, `FindPageAndCount`, `FindC`) take it as a required param, since without ORDER BY the first N rows come in no fixed sequence, and paging can give repeats and gaps across pages. Use `FindPageAndCount` on plain paging, and `FindC` when the paging needs code (e.g. paging just when a page index is given): its paging callback gets the `*gorm.DB` with the conditions and the ordering on it, then adds `Limit` / `Offset`. `FindO` is `Find` with an ordering. The rest work as GORM does: write `db.Order(cls.Age.Desc())` in the where callback when an ordering is wanted.
+
+`FindC` also accepts paging through `db.Scopes`. The count is the number of rows the where callback gives, without the paging callback, so put each filter in the where callback. Put `Limit` / `Offset` in the paging callback and not in the where callback, where they also cut the count. A plain `SELECT` counts matching rows even when the selected columns contain `NULL`. With `GROUP BY` or `DISTINCT`, it counts the result rows and keeps the selected expressions. Set `Pagination.Limit` to a positive count or `-1` to lift the limit. Set `Pagination.Offset` to a nonnegative value. On MySQL, set a positive `Limit` when `Offset` is above 0, since MySQL takes no `OFFSET` without `LIMIT`.
 
 #### 5. Create Records
 
 ```go
 // Classic GORM
-err := db.Create(&Account{Username: "bob", Nickname: "Bob", Age: 25}).Error
+err := db.Create(&Account{
+    Username: "bob",
+    Nickname: "Bob",
+    Age:      25,
+}).Error
 
 // gormrepo
-err := repo.With(ctx, db).Create(&Account{Username: "bob", Nickname: "Bob", Age: 25})
+err := repo.With(ctx, db).Create(&Account{
+    Username: "bob",
+    Nickname: "Bob",
+    Age:      25,
+})
 
 // gormrepo - Creates (pass the address of the slice, as db.Create(&accounts) does in GORM)
-accounts := []*Account{{Username: "chloe"}, {Username: "david"}}
+accounts := []*Account{
+    {
+        Username: "chloe",
+    },
+    {
+        Username: "david",
+    },
+}
 err := repo.With(ctx, db).Creates(&accounts)
 
 // gormrepo - CreateInBatches (a batch of records, batchSize records each SQL)
@@ -331,15 +357,17 @@ err := repo.With(ctx, db).CreateInBatches(accounts, 100)
 
 #### Create Operations
 
-| Method            | Parameters               | Returns | Description                 |
-| ----------------- | ------------------------ | ------- | --------------------------- |
-| `Create`          | `one *MOD`               | `error` | Create new record           |
-| `Creates`         | `ones *[]*MOD`           | `error` | Batch create records        |
-| `CreateInBatches` | `ones []*MOD, batchSize` | `error` | Create in batches           |
-| `Save`            | `one *MOD`               | `error` | Insert/update record        |
-| `Saves`           | `ones *[]*MOD`           | `error` | Batch insert/update records |
+| Method            | Parameters               | Returns | Description                          |
+| ----------------- | ------------------------ | ------- | ------------------------------------ |
+| `Create`          | `one *MOD`               | `error` | Create new record                    |
+| `Creates`         | `ones *[]*MOD`           | `error` | Batch create records                 |
+| `CreateInBatches` | `ones []*MOD, batchSize` | `error` | Create in batches of a positive size |
+| `Save`            | `one *MOD`               | `error` | Insert/update record                 |
+| `Saves`           | `ones *[]*MOD`           | `error` | Batch insert/update records          |
 
-`Creates` and `Saves` take the address of the slice: with `clause.Returning{}` GORM rewrites the slice into the records the database returned, e.g. plus `OnConflict{DoNothing: true}` the slice shrinks to the inserted records. `CreateInBatches` takes the slice itself and keeps its length, so use `Creates` when the inserted records are wanted.
+`Creates` and `Saves` take the address of the slice: with `clause.Returning{}` GORM rewrites the slice into the records the database returned, e.g. plus `OnConflict{DoNothing: true}` the slice shrinks to the inserted records. `CreateInBatches` takes the slice itself and keeps its length. With those two clauses the slice can end up with the same record twice, so do not read it: use `Creates` when the inserted records are wanted.
+
+`Save` follows GORM's upsert semantics. When an update succeeds with zero affected rows and has no explicit `Select`, GORM tries an insert with conflict handling. That can update a record outside the conditions on the first update. Use `UpdatesC` to enforce a PK and extra conditions on an update.
 
 #### 6. Update Records
 
@@ -380,15 +408,24 @@ err := repo.With(ctx, db).UpdatesM(
     },
 )
 
-// gormrepo - UpdatesO (by primary key)
-account := &Account{Model: gorm.Model{ID: 1}}
+// gormrepo - UpdatesO (using the primary key)
+account := &Account{
+    Model: gorm.Model{
+        ID: 1,
+    },
+}
 err := repo.With(ctx, db).UpdatesO(account, func(cls *AccountColumns) gormcnm.ColumnValueMap {
     return cls.Kw(cls.Age.Kv(26))
 })
 
 // gormrepo - UpdatesC (combined conditions)
-account := &Account{Model: gorm.Model{ID: 1}}
-err := repo.With(ctx, db).UpdatesC(account,
+account := &Account{
+    Model: gorm.Model{
+        ID: 1,
+    },
+}
+err := repo.With(ctx, db).UpdatesC(
+    account,
     func(db *gorm.DB, cls *AccountColumns) *gorm.DB {
         return db.Where(cls.Age.Lt(30))
     },
@@ -400,13 +437,13 @@ err := repo.With(ctx, db).UpdatesC(account,
 
 #### Update Operations
 
-| Method     | Parameters                 | Returns | Description                                  |
-| ---------- | -------------------------- | ------- | -------------------------------------------- |
-| `Update`   | `where, newValue`          | `error` | Update single field                          |
-| `Updates`  | `where, newValues`         | `error` | Update multiple fields                       |
-| `UpdatesM` | `where, newValues`         | `error` | Update with ColumnValueMap (M=Map)           |
-| `UpdatesO` | `object, newValues`        | `error` | Update via primary key (O=Object)            |
-| `UpdatesC` | `object, where, newValues` | `error` | Update with combined conditions (C=Combined) |
+| Method     | Parameters                 | Returns | Description                                         |
+| ---------- | -------------------------- | ------- | --------------------------------------------------- |
+| `Update`   | `where, newValue`          | `error` | Update single field                                 |
+| `Updates`  | `where, newValues`         | `error` | Update multiple fields                              |
+| `UpdatesM` | `where, newValues`         | `error` | Update with ColumnValueMap (M=Map)                  |
+| `UpdatesO` | `object, newValues`        | `error` | Update via primary key (O=Object)                   |
+| `UpdatesC` | `object, where, newValues` | `error` | Update via primary key plus conditions (C=Combined) |
 
 #### 7. Delete Records
 
@@ -414,17 +451,25 @@ err := repo.With(ctx, db).UpdatesC(account,
 // Classic GORM
 err := db.Where("id = ?", 1).Delete(&Account{}).Error
 
-// gormrepo - Delete (by instance)
-account := &Account{Model: gorm.Model{ID: 1}}
+// gormrepo - Delete (using an instance)
+account := &Account{
+    Model: gorm.Model{
+        ID: 1,
+    },
+}
 err := repo.With(ctx, db).Delete(account)
 
-// gormrepo - DeleteW (by where conditions)
+// gormrepo - DeleteW (matching where conditions)
 err := repo.With(ctx, db).DeleteW(func(db *gorm.DB, cls *AccountColumns) *gorm.DB {
     return db.Where(cls.ID.Eq(1))
 })
 
 // gormrepo - DeleteM (instance + conditions)
-account := &Account{Model: gorm.Model{ID: 1}}
+account := &Account{
+    Model: gorm.Model{
+        ID: 1,
+    },
+}
 err := repo.With(ctx, db).DeleteM(account, func(db *gorm.DB, cls *AccountColumns) *gorm.DB {
     return db.Where(cls.Age.Lt(30))
 })
@@ -432,15 +477,21 @@ err := repo.With(ctx, db).DeleteM(account, func(db *gorm.DB, cls *AccountColumns
 
 #### Delete Operations
 
-| Method    | Parameters                                            | Returns | Description                 |
-| --------- | ----------------------------------------------------- | ------- | --------------------------- |
-| `Delete`  | `one *MOD`                                            | `error` | Delete record via instance  |
-| `DeleteW` | `where func(db *gorm.DB, cls CLS) *gorm.DB`           | `error` | Delete via conditions       |
-| `DeleteM` | `one *MOD, where func(db *gorm.DB, cls CLS) *gorm.DB` | `error` | Delete item with conditions |
+| Method    | Parameters                                            | Returns | Description                            |
+| --------- | ----------------------------------------------------- | ------- | -------------------------------------- |
+| `Delete`  | `one *MOD`                                            | `error` | Delete via primary key                 |
+| `DeleteW` | `where func(db *gorm.DB, cls CLS) *gorm.DB`           | `error` | Delete via conditions                  |
+| `DeleteM` | `one *MOD, where func(db *gorm.DB, cls CLS) *gorm.DB` | `error` | Delete via primary key plus conditions |
+
+`UpdatesO`, `UpdatesC`, `Delete` and `DeleteM` locate one record with its primary key, and check it before the SQL runs. A zero primary key gives `gorm.ErrPrimaryKeyRequired`, since GORM leaves it out of the WHERE and the rest of the conditions reach more rows. With a composite primary key, the updates need each field set, and the deletes need at least one: GORM deletes with the complete key, zeros included. To update a row whose key holds a zero, use `Updates` with each key column in `where`.
+
+In `UpdatesC` and `DeleteM`, we recommend `Qx` from gormcnm when writing OR conditions: `db.Scopes(cls.Username.Qx("=?", "a").OR(cls.Username.Qx("=?", "b")).Scope())`. `OR` adds the parentheses itself, and a misspelled `cls` field or a value of the wrong type fails at compile time. With `db.Where(a).Or(b)`, GORM adds no parentheses when it appends the primary key: the SQL becomes `a OR b AND id = 1`, and each row matching `a` gets changed.
+
+With the default GORM settings, `DeleteW` returns `gorm.ErrMissingWhereClause` if it has no WHERE conditions, even with `Unscoped()`. GORM's `AllowGlobalUpdate` option permits an unfiltered delete.
 
 #### 8. Custom Operations
 
-When above methods do not fit, use `Invoke`, which runs the whole GORM chain in the callback, and `Where`, which returns the `*gorm.DB` with the conditions on it. The `*gorm.DB` in these two comes with no `Model` set, so use `Modeled()` first (the same as `db.Model(&Account{})`) when the chain ends in `Update` / `Updates` / `Count` / `Pluck`, which need the table:
+When above methods do not fit, use `Invoke`, which runs the whole GORM chain in the callback, and `Where`, which returns the `*gorm.DB` with the conditions on it. The `*gorm.DB` in these two comes with no `Model` set, so use `Modeled()` first (the same as `db.Model(&Account{})`) when the chain ends in `Update` / `Updates` / `Count` / `Pluck`, which need the table, and when the `*gorm.DB` goes into `IN (?)` as a nested SELECT:
 
 ```go
 // Invoke - batch update
@@ -468,6 +519,14 @@ var count int64
 err := repo.With(ctx, db).Modeled().Where(func(db *gorm.DB, cls *AccountColumns) *gorm.DB {
     return db.Where(cls.Age.Gte(18))
 }).Count(&count).Error
+
+// Where - a nested SELECT inside IN (?)
+adultUsernames := repo.With(ctx, db).Modeled().Where(func(db *gorm.DB, cls *AccountColumns) *gorm.DB {
+    return db.Select(cls.Username.Name()).Where(cls.Age.Gte(18))
+})
+accounts, err := repo.With(ctx, db).Find(func(db *gorm.DB, cls *AccountColumns) *gorm.DB {
+    return db.Where(cls.Username.Name()+" IN (?)", adultUsernames)
+})
 ```
 
 #### Invoke Operations
@@ -483,31 +542,52 @@ err := repo.With(ctx, db).Modeled().Where(func(db *gorm.DB, cls *AccountColumns)
 Use `Clauses` / `Clause` to handle upsert (insert / update on conflict):
 
 ```go
-account := &Account{Username: "alice", Nickname: "Alice"}
+account := &Account{
+    Username: "alice",
+    Nickname: "Alice",
+}
 
 // Clauses - pass clause.Expression
 cls := account.Columns()
 err := repo.With(ctx, db).Clauses(clause.OnConflict{
-    Columns:   []clause.Column{{Name: cls.Username.Name()}},
+    Columns: []clause.Column{
+        {
+            Name: cls.Username.Name(),
+        },
+    },
     DoUpdates: clause.AssignmentColumns([]string{cls.Nickname.Name()}),
 }).Create(account)
 
 // Clause - type-safe with column definitions
 err := repo.With(ctx, db).Clause(func(cls *AccountColumns) clause.Expression {
     return clause.OnConflict{
-        Columns:   []clause.Column{{Name: cls.Username.Name()}},
+        Columns: []clause.Column{
+            {
+                Name: cls.Username.Name(),
+            },
+        },
         DoUpdates: clause.AssignmentColumns([]string{cls.Nickname.Name()}),
     }
 }).Create(account)
 
 // Batch upsert with Clause + Creates
 accounts := []*Account{
-    {Username: "user1", Nickname: "nick1"},
-    {Username: "user2", Nickname: "nick2"},
+    {
+        Username: "user1",
+        Nickname: "nick1",
+    },
+    {
+        Username: "user2",
+        Nickname: "nick2",
+    },
 }
 err := repo.With(ctx, db).Clause(func(cls *AccountColumns) clause.Expression {
     return clause.OnConflict{
-        Columns:   []clause.Column{{Name: cls.Username.Name()}},
+        Columns: []clause.Column{
+            {
+                Name: cls.Username.Name(),
+            },
+        },
         DoUpdates: clause.AssignmentColumns([]string{cls.Nickname.Name()}),
     }
 }).Creates(&accounts)
@@ -565,7 +645,7 @@ accounts, err := repo.With(ctx, db).Find(func(db *gorm.DB, cls *AccountColumns) 
 
 #### 12. Join Tables (gormjoin)
 
-`gormjoin` does the join and nothing else: pass two table repos and the ON condition, it gives the JOIN statement and the select columns. The rest stays with GORM, with `*gorm.DB` as the link. Table repos give the columns with the table name, e.g. `students.id`. Generate columns for the result struct with gormcngen too, then each alias points at a result column and a type mismatch fails at compile time:
+`gormjoin` does the join and nothing else: pass two table repos and the ON condition, it gives the JOIN statement and the select columns. The rest stays with GORM, with `*gorm.DB` as the link. Table repos give the columns with the table name, e.g. `students.id`. Use gormcngen to generate the result struct's columns too, then each alias points at a result column and a type mismatch fails at compile time:
 
 ```go
 type StudentScore struct { // result row, generate its columns to get StudentScoreColumns
@@ -618,7 +698,7 @@ join := gormjoin.CrossJoin(studentRepo, scoreRepo)
 
 #### 13. GormWrap (Returns `*gorm.DB`)
 
-`repo.With(ctx, db)` / `repo.Repo(db)` give a `GormRepo`, whose methods return `(result, error)`. `repo.Wrap(ctx, db)` / `repo.Gorm(db)` give a `GormWrap`: the same params, and each method returns `*gorm.DB` as GORM does, so `RowsAffected` is at hand; its `First` / `Find` take the dest as GORM does. `GormWrap` keeps to the GORM methods, the extras (`FindO`, `FindC`, `Count`, `Exist`, `Pluck`, `Scan...`) are on `GormRepo`:
+`repo.With(ctx, db)` / `repo.Repo(db)` give a `GormRepo`, whose methods return `(result, error)`. `repo.Wrap(ctx, db)` / `repo.Gorm(db)` give a `GormWrap`: the same params, and each method returns `*gorm.DB` as GORM does, so `RowsAffected` is at hand; its `First` / `Find` take the dest as GORM does. Both start each operation with the conditions on the supplied `db`. Conditions added in one operation stay within that operation. `GormWrap` keeps to the GORM methods, the extras (`FindO`, `FindC`, `Count`, `Exist`, `Pluck`, `Scan...`) are on `GormRepo`:
 
 ```go
 res := repo.Wrap(ctx, db).Update(
@@ -632,9 +712,12 @@ res := repo.Wrap(ctx, db).Update(
 // res.Error, res.RowsAffected
 
 var accounts []*Account
-err := repo.Wrap(ctx, db).Find(func(db *gorm.DB, cls *AccountColumns) *gorm.DB {
-    return db.Where(cls.Age.Gte(18))
-}, &accounts).Error
+err := repo.Wrap(ctx, db).Find(
+    func(db *gorm.DB, cls *AccountColumns) *gorm.DB {
+        return db.Where(cls.Age.Gte(18))
+    },
+    &accounts,
+).Error
 ```
 
 | Method                      | On                      | Returns                   | Description                      |
