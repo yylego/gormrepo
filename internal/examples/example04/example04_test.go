@@ -1,10 +1,10 @@
 // Package example04_test shows sorting and paging
-// FindO sorts, FindN takes the first N, FindPage / FindPageAndCount page with a Pagination, FindC pages with a custom callback
+// FindWithOrdering sorts, FindN takes the first N, FindPage / FindPageAndCount page with a Pagination, FindWithPagingAndCount pages with a custom callback
 // NewPagination builds the Pagination from a page and a page size, and PageCount gives the count of pages
 // Each one takes the ordering as a required param, since the first N rows and the pages are not stable without ORDER BY
 //
 // example04_test 演示排序与分页
-// FindO 排序，FindN 取前 N 条，FindPage / FindPageAndCount 按 Pagination 分页，FindC 用自定义回调分页
+// FindWithOrdering 排序，FindN 取前 N 条，FindPage / FindPageAndCount 按 Pagination 分页，FindWithPagingAndCount 用自定义回调分页
 // NewPagination 用页码和每页条数构造 Pagination，PageCount 算出总页数
 // 这几个方法都把排序作为必填参数，因为取前 N 条或分页时不排序，拿到的行不稳定
 package example04_test
@@ -85,10 +85,10 @@ func namesOf(students []*models.Student) []string {
 	return names
 }
 
-func TestFindO(t *testing.T) {
+func TestFindWithOrdering(t *testing.T) {
 	// Grade 1, from the high score to the low, the same score sorted on the name
 	// 一年级，分数从高到低，分数相同按名字排
-	students, err := studentRepo.With(t.Context(), caseDB).FindO(
+	students, err := studentRepo.With(t.Context(), caseDB).FindWithOrdering(
 		func(db *gorm.DB, cls *models.StudentColumns) *gorm.DB {
 			return db.Where(cls.Grade.Eq("grade-1"))
 		},
@@ -179,11 +179,11 @@ func TestNewPagination(t *testing.T) {
 	require.Equal(t, int64(3), page.PageCount(count)) // 5 rows, 2 each page, 3 pages // 共 5 条，每页 2 条，共 3 页
 }
 
-func TestFindC(t *testing.T) {
-	// FindC fits paging that needs code: here the page is cut just when a page index is given, 0 gives each row
-	// FindC 适合分页部分要写逻辑的场景：这里只有传了页码才分页，传 0 返回全部
+func TestFindWithPagingAndCount(t *testing.T) {
+	// FindWithPagingAndCount fits paging that needs code: here the page is cut just when a page index is given, 0 gives each row
+	// FindWithPagingAndCount 适合分页部分要写逻辑的场景：这里只有传了页码才分页，传 0 返回全部
 	page := 2
-	students, count, err := studentRepo.With(t.Context(), caseDB).FindC(
+	students, count, err := studentRepo.With(t.Context(), caseDB).FindWithPagingAndCount(
 		func(db *gorm.DB, cls *models.StudentColumns) *gorm.DB {
 			return db.Where(cls.Grade.Eq("grade-1"))
 		},

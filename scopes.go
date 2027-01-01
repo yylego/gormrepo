@@ -80,15 +80,36 @@ func NewPagination(pageNum, pageSize int) (*Pagination, error) {
 // 41 records at Limit 20 make 3 pages, and 0 records make 0 pages
 // A Limit below 1 has no page size to count with, so the result is 0
 //
+// The name comes from the set of values that paging works with. Put them in one struct, and PageCount pairs with PageSize:
+//
+//	type PageInfo struct {
+//		Page      int   // Which page, counted from 1
+//		PageSize  int   // Records on each page
+//		Count     int64 // Records across the pages
+//		PageCount int64 // Pages
+//	}
+//
+// This struct just explains where the name comes from. The package does not define it.
+//
 // PageCount 按这个每页条数算出给定的记录总数有多少页，向上取整
 // 每页 20 条时 41 条记录是 3 页，0 条记录是 0 页
 // Limit 小于 1 时没有每页条数可算，结果为 0
+//
+// 名字来自分页要用到的四个值，并排放在一起，PageCount 跟 PageSize 正好是一对：
+//
+//	type PageInfo struct {
+//		Page      int   // 第几页，从 1 开始
+//		PageSize  int   // 每页几条
+//		Count     int64 // 一共几条
+//		PageCount int64 // 一共几页
+//	}
+//
+// 这个结构体只用来说明名字的由来，包里没有定义它
 func (p *Pagination) PageCount(count int64) int64 {
 	if p == nil || p.Limit < 1 || count < 1 {
 		return 0
 	}
-	size := int64(p.Limit)
-	return (count-1)/size + 1
+	return (count-1)/int64(p.Limit) + 1
 }
 
 // validate checks that the page is present and its bounds are valid.
@@ -133,8 +154,8 @@ func (p *Pagination) Scope() ScopeFunction {
 //
 // NewPaginateScope 创建应用分页和排序的 GORM scope 函数
 // 在单个 scope 中组合排序、limit 和 offset，分页参数的检查跟 Pagination.Scope 相同
-func (repo *BaseRepo[MOD, CLS]) NewPaginateScope(ordering func(cls CLS) gormcnm.Ordering, page *Pagination) ScopeFunction {
+func (repo *BaseRepo[MOD, CLS]) NewPaginateScope(ordering func(cls CLS) gormcnm.Ordering, pagination *Pagination) ScopeFunction {
 	return func(db *gorm.DB) *gorm.DB {
-		return page.Scope()(db.Order(ordering(repo.cls).Ox()))
+		return pagination.Scope()(db.Order(ordering(repo.cls).Ox()))
 	}
 }

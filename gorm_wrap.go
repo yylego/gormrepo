@@ -13,13 +13,13 @@ import (
 // GormWrap mirrors the GORM methods with the column definitions, each one returns *gorm.DB as GORM does
 // It keeps to what GORM itself has, so the code reads the same as GORM code
 // What GORM does not have is left out on purpose: keeping each extra in two places costs too much
-// The extras (FindO / FindC / ScanOne / ScanList and the (T, error) returns) live in GormRepo
+// The extras (FindWithOrdering / FindWithPagingAndCount / ScanOne / ScanList and the (T, error) returns) live in GormRepo
 // A GORM method not mirrored here, such as Count / Pluck / Scan, remains in reach: invoke it on the *gorm.DB from Where
 //
 // GormWrap 照着 GORM 官方的方法提供带列定义的版本，返回值和 GORM 一样是 *gorm.DB
 // 它只对应 GORM 自身的能力，写出来跟原生 GORM 代码一个手感
 // 官方没有的能力这里一律不提供：同一个便利在两处各维护一份太费劲
-// 额外的便利（FindO / FindC / ScanOne / ScanList，以及返回 (结果, error)）都放在 GormRepo
+// 额外的便利（FindWithOrdering / FindWithPagingAndCount / ScanOne / ScanList，以及返回 (结果, error)）都放在 GormRepo
 // 这里没对应的 GORM 方法（如 Count / Pluck / Scan），用 Where 拿到 *gorm.DB 后直接调用
 type GormWrap[MOD any, CLS any] struct {
 	db  *gorm.DB // Database connection // 数据库连接
@@ -52,7 +52,7 @@ func (wrap *GormWrap[MOD, CLS]) First(where func(db *gorm.DB, cls CLS) *gorm.DB,
 // Where applies the where condition and returns the gorm.DB to enable chaining
 // Use this to access custom operations outside GormWrap's methods
 //
-// Where 应用 where 条件并返回 gorm.DB 以便链式调用
+// Where 加上 where 条件并返回 gorm.DB 以便链式调用
 // 当需要 GormWrap 未提供的自定义操作时使用
 func (wrap *GormWrap[MOD, CLS]) Where(where func(db *gorm.DB, cls CLS) *gorm.DB) *gorm.DB {
 	return where(wrap.db, wrap.cls)
@@ -86,9 +86,11 @@ func (wrap *GormWrap[MOD, CLS]) Updates(where func(db *gorm.DB, cls CLS) *gorm.D
 }
 
 // UpdatesM accepts ColumnValueMap to update multiple columns without explicit AsMap() conversion
+// M = Map, the new values come as a ColumnValueMap
 // Usage: wrap.UpdatesM(where, func(cls CLS) gormcnm.ColumnValueMap { return cls.Kw(cls.Name.Kv("x"))... })
 //
 // UpdatesM 使用 ColumnValueMap 更新多列，提供流畅的 API，无需调用 AsMap()
+// M = Map，新值用 ColumnValueMap 来传
 // 用法：wrap.UpdatesM(where, func(cls CLS) gormcnm.ColumnValueMap { return cls.Kw(cls.Name.Kv("x"))... })
 func (wrap *GormWrap[MOD, CLS]) UpdatesM(where func(db *gorm.DB, cls CLS) *gorm.DB, newValues func(cls CLS) gormcnm.ColumnValueMap) *gorm.DB {
 	return wrap.Updates(where, func(cls CLS) map[string]any {
@@ -110,30 +112,30 @@ func (wrap *GormWrap[MOD, CLS]) UpdatesO(object *MOD, newValues func(cls CLS) go
 	return wrap.db.Model(object).Updates(newValues(wrap.cls).AsMap())
 }
 
-// UpdatesC updates object using combined conditions: primary key from object plus where clause
-// C = Combined, combines the object's primary key with where conditions to locate records
+// UpdatesOW updates object using combined conditions: primary key from object plus where clause
+// O = Object, W = Where: a record is changed just when the object's primary key and the where condition both match
 // A zero primary key gets an error, see checkUpdatesPK
 //
 // Take care with OR conditions: GORM itself adds no parentheses when it appends the primary key,
 // so db.Where(a).Or(b) becomes a OR b AND id = 1, and each row matching a gets changed. A scope holding .Or() gives the same SQL
-// We recommend Qx from gormcnm: db.Scopes(cls.Name.Qx("=?", "a").OR(cls.Name.Qx("=?", "b")).Scope()) gives (a OR b) AND id = 1
+// We recommend Qx from gormcnm: db.Scopes(gormcnm.Qx(cls.Name.Eq("a")).OR(gormcnm.Qx(cls.Name.Eq("b"))).Scope()) gives (a OR b) AND id = 1
 // OR adds the parentheses itself, and a misspelled cls field or a value of the wrong type fails at compile time
 // When writing the SQL by hand, put the parentheses in the string: db.Where("(name = ? OR name = ?)", "a", "b"). The names in it go unchecked
 // At present we choose to keep this the same as GORM: adding the parentheses in here means one more db.Where(...) around where,
 // which takes just the conditions and drops the Select and Unscoped set in where
 //
-// UpdatesC 使用组合条件更新对象：object 的主键加上 where 子句
-// C = Combined，同时使用 object 主键和 where 条件进行精确定位
+// UpdatesOW 使用组合条件更新对象：object 的主键加上 where 子句
+// O = Object，W = Where，object 的主键和 where 条件都符合才会更新
 // 主键为零值时返回错误，原因见 checkUpdatesPK
 //
 // 使用“或者”条件时要留意：GORM 追加主键时原本就不加括号，
 // db.Where(a).Or(b) 会变成 a OR b AND id = 1，符合 a 的每一行都会被改掉；把 .Or() 写在 scope 里，SQL 也一样
-// 推荐用 gormcnm 的 Qx：db.Scopes(cls.Name.Qx("=?", "a").OR(cls.Name.Qx("=?", "b")).Scope()) 得到 (a OR b) AND id = 1
+// 推荐用 gormcnm 的 Qx：db.Scopes(gormcnm.Qx(cls.Name.Eq("a")).OR(gormcnm.Qx(cls.Name.Eq("b"))).Scope()) 得到 (a OR b) AND id = 1
 // OR 会自动加括号，而且 cls 的字段名写错、值的类型不对，编译时就能发现
 // 手写 SQL 时把括号写在字符串里：db.Where("(name = ? OR name = ?)", "a", "b")，只是字符串里的列名没有检查
 // 目前决定保持跟 GORM 一样：替调用方加括号，就要在 where 外面再套一层 db.Where(...)，
 // 它只取条件，会丢掉 where 里写的 Select 和 Unscoped
-func (wrap *GormWrap[MOD, CLS]) UpdatesC(object *MOD, where func(db *gorm.DB, cls CLS) *gorm.DB, newValues func(cls CLS) gormcnm.ColumnValueMap) *gorm.DB {
+func (wrap *GormWrap[MOD, CLS]) UpdatesOW(object *MOD, where func(db *gorm.DB, cls CLS) *gorm.DB, newValues func(cls CLS) gormcnm.ColumnValueMap) *gorm.DB {
 	if err := checkUpdatesPK(wrap.db, object); err != nil {
 		return wrap.failed(err)
 	}
@@ -226,8 +228,8 @@ func (wrap *GormWrap[MOD, CLS]) Invoke(run func(db *gorm.DB, cls CLS) *gorm.DB) 
 //
 // Create 向数据库插入一条新记录
 // 返回 *gorm.DB 以便通过 .Error 字段检查错误
-func (wrap *GormWrap[MOD, CLS]) Create(one *MOD) *gorm.DB {
-	return wrap.db.Create(one)
+func (wrap *GormWrap[MOD, CLS]) Create(object *MOD) *gorm.DB {
+	return wrap.db.Create(object)
 }
 
 // Creates inserts multiple records into the database in batch
@@ -239,8 +241,8 @@ func (wrap *GormWrap[MOD, CLS]) Create(one *MOD) *gorm.DB {
 // 返回 *gorm.DB 以便通过 .Error 字段检查错误
 // 参数是切片的地址，跟 GORM 的 db.Create(&users) 一致：搭配 clause.Returning 时 GORM 会把切片改写成数据库返回的记录，
 // 例如再配上 OnConflict DoNothing，切片就缩成实际插入的那几条
-func (wrap *GormWrap[MOD, CLS]) Creates(ones *[]*MOD) *gorm.DB {
-	return wrap.db.Create(ones)
+func (wrap *GormWrap[MOD, CLS]) Creates(objects *[]*MOD) *gorm.DB {
+	return wrap.db.Create(objects)
 }
 
 // CreateInBatches limits each insert batch to reduce database load and RAM use
@@ -254,19 +256,19 @@ func (wrap *GormWrap[MOD, CLS]) Creates(ones *[]*MOD) *gorm.DB {
 // 参数是切片本身，跟 GORM 一致，切片长度不变
 // OnConflict DoNothing 搭配 clause.Returning 时，GORM 把实际插入的记录从每批的开头依次写回，后面的位置保持原样，
 // 同一条记录可能出现两次：这时不要再读这个切片，要拿到实际插入的记录请用 Creates
-func (wrap *GormWrap[MOD, CLS]) CreateInBatches(ones []*MOD, batchSize int) *gorm.DB {
-	return wrap.db.CreateInBatches(ones, batchSize)
+func (wrap *GormWrap[MOD, CLS]) CreateInBatches(objects []*MOD, batchSize int) *gorm.DB {
+	return wrap.db.CreateInBatches(objects, batchSize)
 }
 
 // Save attempts an update when the primary key is nonzero and inserts when it is zero
 // Without explicit Select, an update that reports no error and affects zero rows falls back to an insert
-// The fallback can update a record outside the WHERE conditions on a PK conflict. Use UpdatesC to enforce those conditions.
+// The fallback can update a record outside the WHERE conditions on a PK conflict. Use UpdatesOW to enforce those conditions.
 //
 // Save 在主键非零时尝试更新，在主键为零时创建记录
 // 未显式指定 Select 时，更新未报错且影响零行会回退为创建记录
-// 回退时遇到主键冲突，可能更新 WHERE 范围外的记录。需要限制更新范围时用 UpdatesC。
-func (wrap *GormWrap[MOD, CLS]) Save(one *MOD) *gorm.DB {
-	return wrap.db.Save(one)
+// 回退时遇到主键冲突，可能更新 WHERE 范围外的记录。需要限制更新范围时用 UpdatesOW。
+func (wrap *GormWrap[MOD, CLS]) Save(object *MOD) *gorm.DB {
+	return wrap.db.Save(object)
 }
 
 // Saves invokes GORM's batch creation path with the supplied slice
@@ -276,8 +278,8 @@ func (wrap *GormWrap[MOD, CLS]) Save(one *MOD) *gorm.DB {
 // Saves 使用给定切片调用 GORM 的批量创建流程
 // 未设置 ON CONFLICT 子句时，使用 OnConflict{UpdateAll: true}
 // 参数是切片的地址，跟 Creates 一致
-func (wrap *GormWrap[MOD, CLS]) Saves(ones *[]*MOD) *gorm.DB {
-	return wrap.db.Save(ones)
+func (wrap *GormWrap[MOD, CLS]) Saves(objects *[]*MOD) *gorm.DB {
+	return wrap.db.Save(objects)
 }
 
 // Delete deletes the given record using its primary key
@@ -285,11 +287,11 @@ func (wrap *GormWrap[MOD, CLS]) Saves(ones *[]*MOD) *gorm.DB {
 //
 // Delete 使用主键删除给定记录
 // 主键为零值时返回错误，原因见 checkDeletePK
-func (wrap *GormWrap[MOD, CLS]) Delete(one *MOD) *gorm.DB {
-	if err := checkDeletePK(wrap.db, one); err != nil {
+func (wrap *GormWrap[MOD, CLS]) Delete(object *MOD) *gorm.DB {
+	if err := checkDeletePK(wrap.db, object); err != nil {
 		return wrap.failed(err)
 	}
-	return wrap.db.Delete(one)
+	return wrap.db.Delete(object)
 }
 
 // DeleteW deletes records matching the where condition
@@ -303,20 +305,20 @@ func (wrap *GormWrap[MOD, CLS]) DeleteW(where func(db *gorm.DB, cls CLS) *gorm.D
 	return where(wrap.db, wrap.cls).Delete(new(MOD))
 }
 
-// DeleteM combines the given object with an extra where condition when deleting
-// M = Model + Where, combines object with where condition
-// Group OR conditions in where, see UpdatesC
+// DeleteOW combines the given object with an extra where condition when deleting
+// O = Object, W = Where: the object is deleted just when it meets the where condition too
+// Group OR conditions in where, see UpdatesOW
 // A zero primary key gets an error, see checkDeletePK
 //
-// DeleteM 删除给定对象并附加 where 条件
-// M = Model + Where，组合对象和 where 条件
-// “或者”条件需要在 where 里自己括成一组，写法见 UpdatesC
+// DeleteOW 删除给定对象并附加 where 条件
+// O = Object，W = Where，对象同时符合 where 条件才会删除
+// “或者”条件需要在 where 里自己括成一组，写法见 UpdatesOW
 // 主键为零值时返回错误，原因见 checkDeletePK
-func (wrap *GormWrap[MOD, CLS]) DeleteM(one *MOD, where func(db *gorm.DB, cls CLS) *gorm.DB) *gorm.DB {
-	if err := checkDeletePK(wrap.db, one); err != nil {
+func (wrap *GormWrap[MOD, CLS]) DeleteOW(object *MOD, where func(db *gorm.DB, cls CLS) *gorm.DB) *gorm.DB {
+	if err := checkDeletePK(wrap.db, object); err != nil {
 		return wrap.failed(err)
 	}
-	return where(wrap.db, wrap.cls).Delete(one)
+	return where(wrap.db, wrap.cls).Delete(object)
 }
 
 // Unscoped disables soft-delete scope and returns a new GormWrap
@@ -341,11 +343,11 @@ func (wrap *GormWrap[MOD, CLS]) Clauses(clauses ...clause.Expression) *GormWrap[
 
 // Clause adds a clause built from column definitions and returns a new GormWrap
 // Enables type-safe clause construction using column names
-// Example: wrap.Clause(func(cls) clause.Expression { return clause.OnConflict{Columns: []clause.Column{{Name: cls.ID.Name()}}} }).Create(&record)
+// Example: wrap.Clause(func(cls) clause.Expression { return clause.OnConflict{Columns: cls.ClauseColumns(cls.ID)} }).Create(&record)
 //
 // Clause 使用列定义构建子句并返回新的 GormWrap
 // 支持使用列名进行类型安全的子句构建
-// 示例：wrap.Clause(func(cls) clause.Expression { return clause.OnConflict{Columns: []clause.Column{{Name: cls.ID.Name()}}} }).Create(&record)
+// 示例：wrap.Clause(func(cls) clause.Expression { return clause.OnConflict{Columns: cls.ClauseColumns(cls.ID)} }).Create(&record)
 func (wrap *GormWrap[MOD, CLS]) Clause(clauseFunc func(cls CLS) clause.Expression) *GormWrap[MOD, CLS] {
 	return wrap.Clauses(clauseFunc(wrap.cls))
 }

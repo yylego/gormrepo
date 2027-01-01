@@ -157,9 +157,7 @@ func TestUpdate(t *testing.T) {
 		return cls.Kw(cls.Grade.Kv("grade-2")).Kw(cls.Score.Kv(92))
 	}))
 
-	students, err := repo.FindO(func(db *gorm.DB, cls *models.StudentColumns) *gorm.DB {
-		return db
-	}, func(cls *models.StudentColumns) gormcnm.Ordering {
+	students, err := repo.FindAllWithOrdering(func(cls *models.StudentColumns) gormcnm.Ordering {
 		return cls.ID.Ob("asc")
 	})
 	require.NoError(t, err)
@@ -183,9 +181,9 @@ func TestUpdatesObject(t *testing.T) {
 		return cls.Kw(cls.Score.Kv(93))
 	}))
 
-	// UpdatesC adds a where condition on top of the ID, it changes nothing when the condition fails
-	// UpdatesC 在主键之外再加条件，条件不满足时什么都不改
-	require.NoError(t, repo.UpdatesC(alice, func(db *gorm.DB, cls *models.StudentColumns) *gorm.DB {
+	// UpdatesOW adds a where condition on top of the ID, it changes nothing when the condition fails
+	// UpdatesOW 在主键之外再加条件，条件不满足时什么都不改
+	require.NoError(t, repo.UpdatesOW(alice, func(db *gorm.DB, cls *models.StudentColumns) *gorm.DB {
 		return db.Where(cls.Grade.Eq("grade-2"))
 	}, func(cls *models.StudentColumns) gormcnm.ColumnValueMap {
 		return cls.Kw(cls.Score.Kv(0))

@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/pkg/errors"
 	"github.com/stretchr/testify/require"
 	"github.com/yylego/done"
 	"github.com/yylego/gormrepo"
@@ -87,7 +88,26 @@ func TestDeleteW(t *testing.T) {
 	require.Equal(t, int64(1), countRows(t, repo))
 }
 
-func TestDeleteM(t *testing.T) {
+func TestDeleteWE(t *testing.T) {
+	repo := studentRepo.With(t.Context(), newCaseDB(t))
+	studentNotFound := errors.New("student not found")
+
+	// A delete that matches no row succeeds, as in GORM. DeleteWE tells it apart, and ResolveCause gives the application error in this case
+	// 没有匹配到任何行的删除也算成功，跟 GORM 一样。DeleteWE 能把它区分出来，这时 ResolveCause 给出业务错误
+	deleteBob := func() error {
+		if erb := repo.DeleteWE(func(db *gorm.DB, cls *models.StudentColumns) *gorm.DB {
+			return db.Where(cls.Name.Eq("Bob"))
+		}); erb != nil {
+			return erb.ResolveCause(studentNotFound)
+		}
+		return nil
+	}
+	require.NoError(t, deleteBob())
+	require.ErrorIs(t, deleteBob(), studentNotFound)
+	require.Equal(t, int64(2), countRows(t, repo))
+}
+
+func TestDeleteOW(t *testing.T) {
 	repo := studentRepo.With(t.Context(), newCaseDB(t))
 
 	chloe, err := repo.First(func(db *gorm.DB, cls *models.StudentColumns) *gorm.DB {
@@ -95,14 +115,14 @@ func TestDeleteM(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	// DeleteM deletes the row just when the extra condition holds too
-	// DeleteM 只有附加条件也满足时才删除
-	require.NoError(t, repo.DeleteM(chloe, func(db *gorm.DB, cls *models.StudentColumns) *gorm.DB {
+	// DeleteOW deletes the row just when the extra condition holds too
+	// DeleteOW 只有附加条件也满足时才删除
+	require.NoError(t, repo.DeleteOW(chloe, func(db *gorm.DB, cls *models.StudentColumns) *gorm.DB {
 		return db.Where(cls.Grade.Eq("grade-1"))
 	}))
 	require.Equal(t, int64(3), countRows(t, repo))
 
-	require.NoError(t, repo.DeleteM(chloe, func(db *gorm.DB, cls *models.StudentColumns) *gorm.DB {
+	require.NoError(t, repo.DeleteOW(chloe, func(db *gorm.DB, cls *models.StudentColumns) *gorm.DB {
 		return db.Where(cls.Grade.Eq("grade-2"))
 	}))
 	require.Equal(t, int64(2), countRows(t, repo))

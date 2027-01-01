@@ -191,10 +191,10 @@ func TestGormRepo_Exist(t *testing.T) {
 	})
 }
 
-// TestGormRepo_SettingsKept checks Exist and FindC keep the settings on db in each SELECT
+// TestGormRepo_SettingsKept checks Exist and FindWithPagingAndCount keep the settings on db in each SELECT
 // GORM plugins read these settings in callbacks, e.g. dbresolver picks the database with them
 //
-// TestGormRepo_SettingsKept 验证 Exist 和 FindC 发出的每条查询都带着 db 上的设置
+// TestGormRepo_SettingsKept 验证 Exist 和 FindWithPagingAndCount 发出的每条查询都带着 db 上的设置
 // GORM 插件在回调里读取这些设置，例如 dbresolver 靠它选择查哪个库
 func TestGormRepo_SettingsKept(t *testing.T) {
 	db := tests.NewMemDB(t)
@@ -225,7 +225,7 @@ func TestGormRepo_SettingsKept(t *testing.T) {
 
 	t.Run("case-2", func(t *testing.T) {
 		values = nil
-		accounts, count, err := repo.FindC(func(db *gorm.DB, cls *models.AccountColumns) *gorm.DB {
+		accounts, count, err := repo.FindWithPagingAndCount(func(db *gorm.DB, cls *models.AccountColumns) *gorm.DB {
 			return db
 		}, func(cls *models.AccountColumns) gormcnm.Ordering {
 			return cls.ID.Ob("asc")
@@ -272,16 +272,34 @@ func TestGormRepo_FindAll(t *testing.T) {
 	require.Len(t, accounts, 2)
 }
 
-// TestGormRepo_FindO tests the FindO method with where condition and ordering
-// TestGormRepo_FindO 测试带 where 条件和排序的 FindO 方法
-func TestGormRepo_FindO(t *testing.T) {
+// TestGormRepo_FindAllWithOrdering tests that FindAllWithOrdering returns each record in the given ordering
+// TestGormRepo_FindAllWithOrdering 测试 FindAllWithOrdering 按指定排序取回全部记录
+func TestGormRepo_FindAllWithOrdering(t *testing.T) {
 	db := tests.NewMemDB(t)
 	defer rese.F0(rese.P1(db.DB()).Close)
 	createDemoAccounts(t, db)
 
 	repo := gormrepo.NewGormRepo(gormrepo.Use(db, &models.Account{}))
 
-	accounts, err := repo.FindO(func(db *gorm.DB, cls *models.AccountColumns) *gorm.DB {
+	accounts, err := repo.FindAllWithOrdering(func(cls *models.AccountColumns) gormcnm.Ordering {
+		return cls.Username.Ob("desc")
+	})
+	require.NoError(t, err)
+	require.Len(t, accounts, 2)
+	require.Equal(t, "demo-2-username", accounts[0].Username)
+	require.Equal(t, "demo-1-username", accounts[1].Username)
+}
+
+// TestGormRepo_FindWithOrdering tests the FindWithOrdering method with where condition and ordering
+// TestGormRepo_FindWithOrdering 测试带 where 条件和排序的 FindWithOrdering 方法
+func TestGormRepo_FindWithOrdering(t *testing.T) {
+	db := tests.NewMemDB(t)
+	defer rese.F0(rese.P1(db.DB()).Close)
+	createDemoAccounts(t, db)
+
+	repo := gormrepo.NewGormRepo(gormrepo.Use(db, &models.Account{}))
+
+	accounts, err := repo.FindWithOrdering(func(db *gorm.DB, cls *models.AccountColumns) *gorm.DB {
 		return db.Where(cls.Username.Like("demo-%-username"))
 	}, func(cls *models.AccountColumns) gormcnm.Ordering {
 		return cls.Username.Ob("desc")
@@ -486,9 +504,9 @@ func TestGormRepo_FindPageAndCountGrouped(t *testing.T) {
 	require.Equal(t, "demo-1-username", accounts[0].Username)
 }
 
-// TestFindCWithScope pages through page.Scope() and checks the count ignores the page's offset.
-// TestFindCWithScope 用 page.Scope() 分页，验证总数不受当前页偏移的影响。
-func TestFindCWithScope(t *testing.T) {
+// TestFindWithPagingAndCountWithScope pages through page.Scope() and checks the count ignores the page's offset.
+// TestFindWithPagingAndCountWithScope 用 page.Scope() 分页，验证总数不受当前页偏移的影响。
+func TestFindWithPagingAndCountWithScope(t *testing.T) {
 	db := tests.NewMemDB(t)
 	createDemoAccounts(t, db)
 	require.NoError(t, db.Create(&models.Account{
@@ -507,7 +525,7 @@ func TestFindCWithScope(t *testing.T) {
 			Limit:  1,
 			Offset: 1,
 		}
-		rows, count, err := repo.FindC(where, ordering, func(db *gorm.DB, cls *models.AccountColumns) *gorm.DB {
+		rows, count, err := repo.FindWithPagingAndCount(where, ordering, func(db *gorm.DB, cls *models.AccountColumns) *gorm.DB {
 			return db.Scopes(page.Scope())
 		})
 		require.NoError(t, err)
@@ -523,7 +541,7 @@ func TestFindCWithScope(t *testing.T) {
 			Limit:  1,
 			Offset: 2,
 		}
-		rows, count, err := repo.FindC(where, ordering, func(db *gorm.DB, cls *models.AccountColumns) *gorm.DB {
+		rows, count, err := repo.FindWithPagingAndCount(where, ordering, func(db *gorm.DB, cls *models.AccountColumns) *gorm.DB {
 			return db.Scopes(page.Scope())
 		})
 		require.NoError(t, err)
@@ -532,16 +550,16 @@ func TestFindCWithScope(t *testing.T) {
 	})
 }
 
-// TestGormRepo_FindC tests the FindC method with custom paging and count
-// TestGormRepo_FindC 测试带自定义分页和计数的 FindC 方法
-func TestGormRepo_FindC(t *testing.T) {
+// TestGormRepo_FindWithPagingAndCount tests the FindWithPagingAndCount method with custom paging and count
+// TestGormRepo_FindWithPagingAndCount 测试带自定义分页和计数的 FindWithPagingAndCount 方法
+func TestGormRepo_FindWithPagingAndCount(t *testing.T) {
 	db := tests.NewMemDB(t)
 	defer rese.F0(rese.P1(db.DB()).Close)
 	createDemoAccounts(t, db)
 
 	repo := gormrepo.NewGormRepo(gormrepo.Use(db, &models.Account{}))
 
-	accounts, count, err := repo.FindC(func(db *gorm.DB, cls *models.AccountColumns) *gorm.DB {
+	accounts, count, err := repo.FindWithPagingAndCount(func(db *gorm.DB, cls *models.AccountColumns) *gorm.DB {
 		return db.Where(cls.Username.In([]string{"demo-1-username", "demo-2-username"}))
 	}, func(cls *models.AccountColumns) gormcnm.Ordering {
 		return cls.Username.Ob("asc")
@@ -879,12 +897,12 @@ func TestGormRepo_UpdatesO(t *testing.T) {
 	})
 }
 
-// TestGormRepo_UpdatesC tests update using combined conditions: the object ID plus where clause
-// C = Combined, uses both the object ID and where conditions
+// TestGormRepo_UpdatesOW tests update using combined conditions: the object ID plus where clause
+// O = Object, W = Where, the object ID and the where conditions both have to match
 //
-// TestGormRepo_UpdatesC 测试使用组合条件的更新：object 主键加上 where 子句
-// C = Combined，同时使用 object 主键和 where 条件进行精确定位
-func TestGormRepo_UpdatesC(t *testing.T) {
+// TestGormRepo_UpdatesOW 测试使用组合条件的更新：object 主键加上 where 子句
+// O = Object，W = Where，object 的主键和 where 条件都要符合
+func TestGormRepo_UpdatesOW(t *testing.T) {
 	tests.NewDBRun(t, func(db *gorm.DB) {
 		must.Done(db.AutoMigrate(&models.Account{}))
 
@@ -899,7 +917,7 @@ func TestGormRepo_UpdatesC(t *testing.T) {
 
 		newNickname := uuid.New().String()
 		newPassword := uuid.New().String()
-		require.NoError(t, repo.UpdatesC(account, func(db *gorm.DB, cls *models.AccountColumns) *gorm.DB {
+		require.NoError(t, repo.UpdatesOW(account, func(db *gorm.DB, cls *models.AccountColumns) *gorm.DB {
 			return db.Where(cls.Username.Eq(username))
 		}, func(cls *models.AccountColumns) gormcnm.ColumnValueMap {
 			return cls.
@@ -919,7 +937,7 @@ func TestGormRepo_UpdatesC(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, otherNickname, res.Nickname)
 
-		result := repo.Gorm().UpdatesC(account, func(db *gorm.DB, cls *models.AccountColumns) *gorm.DB {
+		result := repo.Gorm().UpdatesOW(account, func(db *gorm.DB, cls *models.AccountColumns) *gorm.DB {
 			return db.Where(cls.Username.Eq(other.Username))
 		}, func(cls *models.AccountColumns) gormcnm.ColumnValueMap {
 			return cls.Kw(cls.Nickname.Kv("updated nickname"))
@@ -927,7 +945,7 @@ func TestGormRepo_UpdatesC(t *testing.T) {
 		require.NoError(t, result.Error)
 		require.Zero(t, result.RowsAffected)
 
-		records, err := repo.FindO(func(db *gorm.DB, cls *models.AccountColumns) *gorm.DB {
+		records, err := repo.FindWithOrdering(func(db *gorm.DB, cls *models.AccountColumns) *gorm.DB {
 			return db.Where(cls.ID.In([]uint{account.ID, other.ID}))
 		}, func(cls *models.AccountColumns) gormcnm.Ordering { return cls.ID.Ob("asc") })
 		require.NoError(t, err)
@@ -1027,7 +1045,7 @@ func TestGormRepo_CreateInBatches(t *testing.T) {
 		repo := gormrepo.NewGormRepo(gormrepo.Use(db, &models.Account{}))
 
 		// Create 10 accounts with batch size 3
-		// 创建 10 个账户，每批 3 条
+		// 创建 10 条账户记录，每批 3 条
 		accounts := make([]*models.Account, 10)
 		for i := range 10 {
 			accounts[i] = newAccount(uuid.New().String())
@@ -1118,7 +1136,7 @@ func TestGormRepo_Saves(t *testing.T) {
 		repo := gormrepo.NewGormRepo(gormrepo.Use(db, &models.Account{}))
 
 		// First save - should create new records
-		// 首次保存 - 应该创建新记录
+		// 首次保存 - 创建新记录
 		accounts := []*models.Account{
 			newAccount(uuid.New().String()),
 			newAccount(uuid.New().String()),
@@ -1130,7 +1148,7 @@ func TestGormRepo_Saves(t *testing.T) {
 		}
 
 		// Update nicknames and save again - should update existing records
-		// 更新 nickname 并再次保存 - 应该更新现有记录
+		// 修改 nickname 并再次保存 - 更新现有记录
 		newNickname0 := uuid.New().String()
 		newNickname1 := uuid.New().String()
 		accounts[0].Nickname = newNickname0
@@ -1308,7 +1326,7 @@ func TestGormRepo_CompositePK(t *testing.T) {
 	})
 }
 
-func TestGormRepo_DeleteM(t *testing.T) {
+func TestGormRepo_DeleteOW(t *testing.T) {
 	tests.NewDBRun(t, func(db *gorm.DB) {
 		must.Done(db.AutoMigrate(&models.Account{}))
 
@@ -1320,7 +1338,7 @@ func TestGormRepo_DeleteM(t *testing.T) {
 		other := newAccount(uuid.New().String())
 		require.NoError(t, repo.Create(other))
 
-		require.NoError(t, repo.DeleteM(account, func(db *gorm.DB, cls *models.AccountColumns) *gorm.DB {
+		require.NoError(t, repo.DeleteOW(account, func(db *gorm.DB, cls *models.AccountColumns) *gorm.DB {
 			return db.Where(cls.Username.Eq(username))
 		}))
 
@@ -1395,7 +1413,7 @@ func TestGormRepo_Clauses(t *testing.T) {
 		require.NotZero(t, account1.ID)
 
 		// Upsert with Clauses - should update nickname
-		// 使用 Clauses 进行 upsert - 应该更新 nickname
+		// 使用 Clauses 进行 upsert - 更新 nickname
 		account2 := &models.Account{
 			Username: account1.Username,
 			Password: uuid.New().String(),
@@ -1518,7 +1536,7 @@ func TestGormRepo_Clause_Creates(t *testing.T) {
 		preNick3 := uuid.New().String()
 
 		// First create some accounts
-		// 首先创建一些账户
+		// 首先创建一些账户记录
 		accounts := []*models.Account{
 			{
 				Username: uuid.New().String(),

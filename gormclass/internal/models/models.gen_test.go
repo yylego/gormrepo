@@ -1,3 +1,5 @@
+//go:build gormcngen_generate || generate
+
 package models
 
 import (

@@ -3,7 +3,7 @@
 
 //go:build !gormcngen_generate
 
-// Generated from: result.gen_test.go:28 -> models.TestGenerateResult
+// Generated from: result.gen_test.go:30 -> models.TestGenerateResult
 // ========== GORMCNGEN:DO-NOT-EDIT-MARKER:END ==========
 
 package models

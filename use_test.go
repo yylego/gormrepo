@@ -15,7 +15,6 @@ import (
 // newAccount 使用给定的用户名创建新的 Account 实例
 func newAccount(username string) *models.Account {
 	return &models.Account{
-		Model:    gorm.Model{},
 		Username: username,
 		Password: uuid.New().String(),
 		Nickname: uuid.New().String(),

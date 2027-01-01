@@ -23,3 +23,12 @@ func TestNewErrorOrNotExist(t *testing.T) {
 		require.True(t, erb.NotExist)
 	})
 }
+
+// TestErrorOrNotExist_ResolveCause checks a missing record gives the application error, and the rest come back as they are
+// TestErrorOrNotExist_ResolveCause 检查记录不存在时给出业务错误，其余错误原样返回
+func TestErrorOrNotExist_ResolveCause(t *testing.T) {
+	articleNotFound := errors.New("article not found")
+
+	require.Equal(t, articleNotFound, NewErrorOrNotExist(gorm.ErrRecordNotFound).ResolveCause(articleNotFound))
+	require.Equal(t, gorm.ErrInvalidTransaction, NewErrorOrNotExist(gorm.ErrInvalidTransaction).ResolveCause(articleNotFound))
+}

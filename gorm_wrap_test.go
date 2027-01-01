@@ -217,12 +217,12 @@ func TestGormWrap_UpdatesO(t *testing.T) {
 	})
 }
 
-// TestGormWrap_UpdatesC tests update using combined conditions: the object ID plus where clause
-// C = Combined, uses both the object ID and where conditions
+// TestGormWrap_UpdatesOW tests update using combined conditions: the object ID plus where clause
+// O = Object, W = Where, the object ID and the where conditions both have to match
 //
-// TestGormWrap_UpdatesC 测试使用组合条件的更新：object 主键加上 where 子句
-// C = Combined，同时使用 object 主键和 where 条件进行精确定位
-func TestGormWrap_UpdatesC(t *testing.T) {
+// TestGormWrap_UpdatesOW 测试使用组合条件的更新：object 主键加上 where 子句
+// O = Object，W = Where，object 的主键和 where 条件都要符合
+func TestGormWrap_UpdatesOW(t *testing.T) {
 	tests.NewDBRun(t, func(db *gorm.DB) {
 		must.Done(db.AutoMigrate(&models.Account{}))
 
@@ -234,7 +234,7 @@ func TestGormWrap_UpdatesC(t *testing.T) {
 
 		newNickname := uuid.New().String()
 		newPassword := uuid.New().String()
-		require.NoError(t, repo.UpdatesC(account, func(db *gorm.DB, cls *models.AccountColumns) *gorm.DB {
+		require.NoError(t, repo.UpdatesOW(account, func(db *gorm.DB, cls *models.AccountColumns) *gorm.DB {
 			return db.Where(cls.Username.Eq(username))
 		}, func(cls *models.AccountColumns) gormcnm.ColumnValueMap {
 			return cls.
@@ -336,7 +336,7 @@ func TestGormWrap_CreateInBatches(t *testing.T) {
 		repo := gormrepo.NewGormWrap(gormrepo.Use(db, &models.Account{}))
 
 		// Create 10 accounts with batch size 3
-		// 创建 10 个账户，每批 3 条
+		// 创建 10 条账户记录，每批 3 条
 		accounts := make([]*models.Account, 10)
 		for i := range 10 {
 			accounts[i] = newAccount(uuid.New().String())
@@ -429,7 +429,7 @@ func TestGormWrap_Saves(t *testing.T) {
 		repo := gormrepo.NewGormWrap(gormrepo.Use(db, &models.Account{}))
 
 		// First save - should create new records
-		// 首次保存 - 应该创建新记录
+		// 首次保存 - 创建新记录
 		accounts := []*models.Account{
 			newAccount(uuid.New().String()),
 			newAccount(uuid.New().String()),
@@ -441,7 +441,7 @@ func TestGormWrap_Saves(t *testing.T) {
 		}
 
 		// Update nicknames and save again - should update existing records
-		// 更新 nickname 并再次保存 - 应该更新现有记录
+		// 修改 nickname 并再次保存 - 更新现有记录
 		newNickname0 := uuid.New().String()
 		newNickname1 := uuid.New().String()
 		accounts[0].Nickname = newNickname0
@@ -506,7 +506,7 @@ func TestGormWrap_DeleteW(t *testing.T) {
 	})
 }
 
-func TestGormWrap_DeleteM(t *testing.T) {
+func TestGormWrap_DeleteOW(t *testing.T) {
 	tests.NewDBRun(t, func(db *gorm.DB) {
 		must.Done(db.AutoMigrate(&models.Account{}))
 
@@ -516,7 +516,7 @@ func TestGormWrap_DeleteM(t *testing.T) {
 		account := newAccount(username)
 		require.NoError(t, repo.Create(account).Error)
 
-		require.NoError(t, repo.DeleteM(account, func(db *gorm.DB, cls *models.AccountColumns) *gorm.DB {
+		require.NoError(t, repo.DeleteOW(account, func(db *gorm.DB, cls *models.AccountColumns) *gorm.DB {
 			return db.Where(cls.Username.Eq(username))
 		}).Error)
 
@@ -528,8 +528,8 @@ func TestGormWrap_DeleteM(t *testing.T) {
 	})
 }
 
-// TestGormWrap_CombinedOr tests UpdatesC and DeleteM with OR conditions written with Qx
-// TestGormWrap_CombinedOr 测试 UpdatesC 和 DeleteM 里用 Qx 写“或者”条件
+// TestGormWrap_CombinedOr tests UpdatesOW and DeleteOW with OR conditions written with Qx
+// TestGormWrap_CombinedOr 测试 UpdatesOW 和 DeleteOW 里用 Qx 写“或者”条件
 func TestGormWrap_CombinedOr(t *testing.T) {
 	db := tests.NewMemDB(t)
 	defer rese.F0(rese.P1(db.DB()).Close)
@@ -542,8 +542,8 @@ func TestGormWrap_CombinedOr(t *testing.T) {
 	}, &demo1).Error)
 
 	t.Run("case-1", func(t *testing.T) {
-		result := wrap.UpdatesC(&demo1, func(db *gorm.DB, cls *models.AccountColumns) *gorm.DB {
-			return db.Scopes(cls.Username.Qx("=?", "demo-2-username").OR(cls.Username.Qx("=?", "demo-1-username")).Scope())
+		result := wrap.UpdatesOW(&demo1, func(db *gorm.DB, cls *models.AccountColumns) *gorm.DB {
+			return db.Scopes(gormcnm.Qx(cls.Username.Eq("demo-2-username")).OR(gormcnm.Qx(cls.Username.Eq("demo-1-username"))).Scope())
 		}, func(cls *models.AccountColumns) gormcnm.ColumnValueMap {
 			return cls.Kw(cls.Nickname.Kv("changed"))
 		})
@@ -552,8 +552,8 @@ func TestGormWrap_CombinedOr(t *testing.T) {
 	})
 
 	t.Run("case-2", func(t *testing.T) {
-		result := wrap.DeleteM(&demo1, func(db *gorm.DB, cls *models.AccountColumns) *gorm.DB {
-			return db.Scopes(cls.Username.Qx("=?", "demo-2-username").OR(cls.Username.Qx("=?", "demo-1-username")).Scope())
+		result := wrap.DeleteOW(&demo1, func(db *gorm.DB, cls *models.AccountColumns) *gorm.DB {
+			return db.Scopes(gormcnm.Qx(cls.Username.Eq("demo-2-username")).OR(gormcnm.Qx(cls.Username.Eq("demo-1-username"))).Scope())
 		})
 		require.NoError(t, result.Error)
 		require.Equal(t, int64(1), result.RowsAffected)
@@ -561,10 +561,10 @@ func TestGormWrap_CombinedOr(t *testing.T) {
 }
 
 // TestGormWrap_PrimaryKeyRequired tests the guard against changing rows by the where conditions alone when the object has no ID
-// This checks the guard and is not a usage sample: in practice pass an object with its ID set, see TestGormWrap_UpdatesC
+// This checks the guard and is not a usage sample: in practice pass an object with its ID set, see TestGormWrap_UpdatesOW
 //
-// TestGormWrap_PrimaryKeyRequired 测试对象没有 ID 时的保护：返回错误，不会只凭 where 条件去更新和删除
-// 这里检查的是保护，不是用法示例：实际使用时传带 ID 的对象，写法见 TestGormWrap_UpdatesC
+// TestGormWrap_PrimaryKeyRequired 测试对象没有 ID 时的保护措施：返回错误，不会只凭 where 条件去更新和删除
+// 这里检查的是保护措施，不是用法示例：实际使用时传带 ID 的对象，写法见 TestGormWrap_UpdatesOW
 func TestGormWrap_PrimaryKeyRequired(t *testing.T) {
 	db := tests.NewMemDB(t)
 	defer rese.F0(rese.P1(db.DB()).Close)
@@ -573,7 +573,7 @@ func TestGormWrap_PrimaryKeyRequired(t *testing.T) {
 	wrap := gormrepo.NewGormWrap(gormrepo.Use(db, &models.Account{}))
 
 	t.Run("case-1", func(t *testing.T) {
-		result := wrap.UpdatesC(&models.Account{}, func(db *gorm.DB, cls *models.AccountColumns) *gorm.DB {
+		result := wrap.UpdatesOW(&models.Account{}, func(db *gorm.DB, cls *models.AccountColumns) *gorm.DB {
 			return db.Where(cls.Username.Eq("demo-1-username"))
 		}, func(cls *models.AccountColumns) gormcnm.ColumnValueMap {
 			return cls.Kw(cls.Nickname.Kv("changed"))
@@ -583,7 +583,7 @@ func TestGormWrap_PrimaryKeyRequired(t *testing.T) {
 	})
 
 	t.Run("case-2", func(t *testing.T) {
-		result := wrap.DeleteM(&models.Account{}, func(db *gorm.DB, cls *models.AccountColumns) *gorm.DB {
+		result := wrap.DeleteOW(&models.Account{}, func(db *gorm.DB, cls *models.AccountColumns) *gorm.DB {
 			return db.Where(cls.Username.Eq("demo-1-username"))
 		})
 		require.ErrorIs(t, result.Error, gorm.ErrPrimaryKeyRequired)
@@ -651,7 +651,7 @@ func TestGormWrap_Clauses(t *testing.T) {
 		require.NotZero(t, account1.ID)
 
 		// Upsert with Clauses - should update nickname
-		// 使用 Clauses 进行 upsert - 应该更新 nickname
+		// 使用 Clauses 进行 upsert - 更新 nickname
 		account2 := &models.Account{
 			Username: account1.Username,
 			Password: uuid.New().String(),
@@ -776,7 +776,7 @@ func TestGormWrap_Clause_Creates(t *testing.T) {
 		preNick3 := uuid.New().String()
 
 		// First create some accounts
-		// 首先创建一些账户
+		// 首先创建一些账户记录
 		accounts := []*models.Account{
 			{
 				Username: uuid.New().String(),

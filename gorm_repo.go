@@ -11,11 +11,11 @@ import (
 )
 
 // GormRepo is the main repo built on GormWrap, each method returns (T, error) in place of *gorm.DB
-// Beyond the GORM methods it adds the extras GORM does not give, e.g. FindO / FindC / Exist / ScanOne / ScanList
+// Beyond the GORM methods it adds the extras GORM does not give, e.g. FindWithOrdering / FindWithPagingAndCount / Exist / ScanOne / ScanList
 // New conveniences go here, and GormWrap stays as the plain GORM counterpart
 //
 // GormRepo 是基于 GormWrap 构建的主仓储，每个方法返回 (结果, error)，不返回 *gorm.DB
-// 在 GORM 官方方法之外，加上 GORM 没有的便利，如 FindO / FindC / Exist / ScanOne / ScanList
+// 在 GORM 官方方法之外，加上 GORM 没有的便利，如 FindWithOrdering / FindWithPagingAndCount / Exist / ScanOne / ScanList
 // 新的便利都加在这里，GormWrap 只保持跟 GORM 官方一一对应
 type GormRepo[MOD any, CLS any] struct {
 	db  *gorm.DB // Database connection // 数据库连接
@@ -65,7 +65,7 @@ func (repo *GormRepo[MOD, CLS]) FirstE(where func(db *gorm.DB, cls CLS) *gorm.DB
 // Where applies the where condition and returns the gorm.DB to enable chaining
 // Use this to perform custom operations outside GormRepo's methods
 //
-// Where 应用 where 条件并返回 gorm.DB 以便链式调用
+// Where 加上 where 条件并返回 gorm.DB 以便链式调用
 // 当需要 GormRepo 未提供的自定义操作时使用
 func (repo *GormRepo[MOD, CLS]) Where(where func(db *gorm.DB, cls CLS) *gorm.DB) *gorm.DB {
 	return where(repo.db, repo.cls)
@@ -142,12 +142,19 @@ func (repo *GormRepo[MOD, CLS]) FindAll() ([]*MOD, error) {
 	})
 }
 
-// FindO retrieves records matching the where condition with ordering
-// O = Ordering, returns matching records in the specified sequence
+// FindAllWithOrdering retrieves each record of the MOD table in the given ordering, with no condition
 //
-// FindO 检索符合 where 条件的记录并按指定顺序排序
-// O = Ordering，返回所有匹配记录并按指定顺序排列
-func (repo *GormRepo[MOD, CLS]) FindO(where func(db *gorm.DB, cls CLS) *gorm.DB, ordering func(cls CLS) gormcnm.Ordering) ([]*MOD, error) {
+// FindAllWithOrdering 按指定排序检索 MOD 表的全部记录，不带条件
+func (repo *GormRepo[MOD, CLS]) FindAllWithOrdering(ordering func(cls CLS) gormcnm.Ordering) ([]*MOD, error) {
+	return repo.FindWithOrdering(func(db *gorm.DB, cls CLS) *gorm.DB {
+		return db
+	}, ordering)
+}
+
+// FindWithOrdering retrieves the records matching the where condition, in the given ordering
+//
+// FindWithOrdering 检索符合 where 条件的记录，按指定排序返回
+func (repo *GormRepo[MOD, CLS]) FindWithOrdering(where func(db *gorm.DB, cls CLS) *gorm.DB, ordering func(cls CLS) gormcnm.Ordering) ([]*MOD, error) {
 	var results []*MOD
 	db := where(repo.db, repo.cls)
 	db = db.Order(ordering(repo.cls).Ox())
@@ -190,36 +197,36 @@ func (repo *GormRepo[MOD, CLS]) FindN(where func(db *gorm.DB, cls CLS) *gorm.DB,
 // FindPage 使用排序检索分页记录
 // 使用 Pagination 结构体指定偏移和限制
 // 排序是必填参数：不排序就分页，翻页时数据可能重复或漏掉
-func (repo *GormRepo[MOD, CLS]) FindPage(where func(db *gorm.DB, cls CLS) *gorm.DB, ordering func(cls CLS) gormcnm.Ordering, page *Pagination) ([]*MOD, error) {
-	if err := page.validate(); err != nil {
+func (repo *GormRepo[MOD, CLS]) FindPage(where func(db *gorm.DB, cls CLS) *gorm.DB, ordering func(cls CLS) gormcnm.Ordering, pagination *Pagination) ([]*MOD, error) {
+	if err := pagination.validate(); err != nil {
 		return nil, err
 	}
 	var results []*MOD
-	if err := where(repo.db, repo.cls).Order(ordering(repo.cls).Ox()).Limit(page.Limit).Offset(page.Offset).Find(&results).Error; err != nil {
+	if err := where(repo.db, repo.cls).Order(ordering(repo.cls).Ox()).Limit(pagination.Limit).Offset(pagination.Offset).Find(&results).Error; err != nil {
 		return nil, err
 	}
 	return results, nil
 }
 
 // FindPageAndCount retrieves paginated records with ordering and returns total count
-// Same as FindC with the Pagination as the paging callback, the ordering is required as in FindPage
-// Set Limit/Offset with page and not in where, where they also cut the count
+// Same as FindWithPagingAndCount with the Pagination as the paging callback, the ordering is required as in FindPage
+// Set Limit/Offset with pagination and not in where, where they also cut the count
 //
 // FindPageAndCount 使用排序检索分页记录并返回总数
-// 等同于 FindC，分页回调用 Pagination；排序跟 FindPage 一样是必填参数
-// Limit/Offset 只用 page 指定，不要写在 where 里，否则总数也会跟着变少
-func (repo *GormRepo[MOD, CLS]) FindPageAndCount(where func(db *gorm.DB, cls CLS) *gorm.DB, ordering func(cls CLS) gormcnm.Ordering, page *Pagination) ([]*MOD, int64, error) {
-	if err := page.validate(); err != nil {
+// 等同于 FindWithPagingAndCount，分页回调用 Pagination；排序跟 FindPage 一样是必填参数
+// Limit/Offset 只用 pagination 指定，不要写在 where 里，否则总数也会跟着变少
+func (repo *GormRepo[MOD, CLS]) FindPageAndCount(where func(db *gorm.DB, cls CLS) *gorm.DB, ordering func(cls CLS) gormcnm.Ordering, pagination *Pagination) ([]*MOD, int64, error) {
+	if err := pagination.validate(); err != nil {
 		return nil, 0, err
 	}
-	return repo.FindC(where, ordering, func(db *gorm.DB, cls CLS) *gorm.DB {
-		return db.Limit(page.Limit).Offset(page.Offset)
+	return repo.FindWithPagingAndCount(where, ordering, func(db *gorm.DB, cls CLS) *gorm.DB {
+		return db.Limit(pagination.Limit).Offset(pagination.Offset)
 	})
 }
 
-// FindC retrieves the page records and the count of matching records across pages
+// FindWithPagingAndCount retrieves the page records and the count of matching records across pages
 // The ordering is a required param, and the paging callback gets the *gorm.DB with the where and the ordering on it, then adds Limit/Offset
-// Use FindPageAndCount on plain paging; FindC fits paging that needs code, e.g. paging just when a page index is given
+// Use FindPageAndCount on plain paging; FindWithPagingAndCount fits paging that needs code, e.g. paging just when a page index is given
 // The count is how many rows the where chain gives without paging: it runs as SELECT count(*) FROM (where chain),
 // built apart from the page, so it matches the rows even with GROUP BY, DISTINCT and chosen SELECT columns
 //
@@ -228,9 +235,9 @@ func (repo *GormRepo[MOD, CLS]) FindPageAndCount(where func(db *gorm.DB, cls CLS
 // At present we choose to count this way: paging has its own callback, and GROUP BY and DISTINCT come out right
 // When where selects two columns with one name, e.g. "accounts.*, orders.id", MySQL rejects the count: give one of them an alias
 //
-// FindC 检索当前页记录，并返回去掉分页后符合条件的总数
+// FindWithPagingAndCount 检索当前页记录，并返回去掉分页后符合条件的总数
 // 排序是必填参数，分页回调拿到的是已经带上 where 和排序的 *gorm.DB，在上面加 Limit/Offset
-// 普通分页用 FindPageAndCount；分页部分要写逻辑时用 FindC，例如只有传了页码才分页
+// 普通分页用 FindPageAndCount；分页部分要写逻辑时用 FindWithPagingAndCount，例如只有传了页码才分页
 // 总数就是 where 不分页时查出的行数：另拼一条不带分页的查询，按 SELECT count(*) FROM (where 查询) 来数，
 // 所以 GROUP BY、DISTINCT、只选部分列时，总数都跟查出来的行一致
 //
@@ -238,7 +245,7 @@ func (repo *GormRepo[MOD, CLS]) FindPageAndCount(where func(db *gorm.DB, cls CLS
 // Limit/Offset 只写在分页回调里。如果把 Limit(10) 写进 where 回调，符合条件的有 50 条，总数也只会是 10
 // 目前决定按这个方式计数：分页有专门的回调，而且 GROUP BY 和 DISTINCT 的总数也是对的
 // where 选出两个同名的列时（例如 "accounts.*, orders.id"），MySQL 会拒绝计数，给其中一个起别名即可
-func (repo *GormRepo[MOD, CLS]) FindC(where func(db *gorm.DB, cls CLS) *gorm.DB, ordering func(cls CLS) gormcnm.Ordering, paging func(db *gorm.DB, cls CLS) *gorm.DB) ([]*MOD, int64, error) {
+func (repo *GormRepo[MOD, CLS]) FindWithPagingAndCount(where func(db *gorm.DB, cls CLS) *gorm.DB, ordering func(cls CLS) gormcnm.Ordering, paging func(db *gorm.DB, cls CLS) *gorm.DB) ([]*MOD, int64, error) {
 	var results []*MOD
 	if err := paging(where(repo.db.Model(new(MOD)), repo.cls).Order(ordering(repo.cls).Ox()), repo.cls).Find(&results).Error; err != nil {
 		return nil, 0, err
@@ -338,9 +345,11 @@ func (repo *GormRepo[MOD, CLS]) ScanOne[T any](where func(db *gorm.DB, cls CLS) 
 
 // Update changes one column in records matching the where condition
 // Uses newValue to give the column name and the value
+// No error comes back when no row matches, the same as in GORM. Use UpdateE to find out
 //
 // Update 更新符合 where 条件的记录的单个列
 // 使用 newValue 指定列名和值
+// 没有匹配到任何行时也不报错，跟 GORM 一样；要知道有没有匹配到，用 UpdateE
 func (repo *GormRepo[MOD, CLS]) Update(where func(db *gorm.DB, cls CLS) *gorm.DB, newValue func(cls CLS) (string, any)) error {
 	if err := repo.Gorm().Update(where, newValue).Error; err != nil {
 		return err
@@ -350,9 +359,11 @@ func (repo *GormRepo[MOD, CLS]) Update(where func(db *gorm.DB, cls CLS) *gorm.DB
 
 // Updates changes multiple columns in records matching the where condition
 // Uses newValues to give the column-value pairs
+// No error comes back when no row matches, use UpdatesE to find out
 //
 // Updates 更新符合 where 条件的记录的多个列
 // 使用 newValues 指定列值对
+// 没有匹配到任何行时也不报错，要知道有没有匹配到，用 UpdatesE
 func (repo *GormRepo[MOD, CLS]) Updates(where func(db *gorm.DB, cls CLS) *gorm.DB, newValues func(cls CLS) map[string]any) error {
 	if err := repo.Gorm().Updates(where, newValues).Error; err != nil {
 		return err
@@ -361,10 +372,14 @@ func (repo *GormRepo[MOD, CLS]) Updates(where func(db *gorm.DB, cls CLS) *gorm.D
 }
 
 // UpdatesM updates multiple columns using ColumnValueMap without an explicit AsMap() invocation
+// M = Map, the new values come as a ColumnValueMap
 // Usage: repo.UpdatesM(where, func(cls CLS) gormcnm.ColumnValueMap { return cls.Kw(cls.Name.Kv("x"))... })
+// No error comes back when no row matches, use UpdatesME to find out
 //
 // UpdatesM 使用 ColumnValueMap 更新多列，提供流畅的 API，无需调用 AsMap()
+// M = Map，新值用 ColumnValueMap 来传
 // 用法：repo.UpdatesM(where, func(cls CLS) gormcnm.ColumnValueMap { return cls.Kw(cls.Name.Kv("x"))... })
+// 没有匹配到任何行时也不报错，要知道有没有匹配到，用 UpdatesME
 func (repo *GormRepo[MOD, CLS]) UpdatesM(where func(db *gorm.DB, cls CLS) *gorm.DB, newValues func(cls CLS) gormcnm.ColumnValueMap) error {
 	return repo.Updates(where, func(cls CLS) map[string]any {
 		return newValues(cls).AsMap()
@@ -374,29 +389,33 @@ func (repo *GormRepo[MOD, CLS]) UpdatesM(where func(db *gorm.DB, cls CLS) *gorm.
 // UpdatesO locates object using its primary key and takes updated values from ColumnValueMap
 // O = Object, GORM locates the record with the object's primary key
 // A zero primary key gets an error, check it with errors.Is(err, gorm.ErrPrimaryKeyRequired)
+// No error comes back when the object is not in the table, use UpdatesOE to find out
 //
 // UpdatesO 使用主键作为条件更新对象，使用 ColumnValueMap 指定更新值
 // O = Object，GORM 用 object 的主键定位要更新的记录
 // 主键为零值时返回错误，用 errors.Is(err, gorm.ErrPrimaryKeyRequired) 判断
+// 表里没有这个对象时不报错，要知道有没有更新到，用 UpdatesOE
 func (repo *GormRepo[MOD, CLS]) UpdatesO(object *MOD, newValues func(cls CLS) gormcnm.ColumnValueMap) error {
 	return repo.Gorm().UpdatesO(object, newValues).Error
 }
 
-// UpdatesC updates object using combined conditions: primary key from object plus where clause
-// C = Combined, combines the object's primary key with where conditions to locate records
+// UpdatesOW updates object using combined conditions: primary key from object plus where clause
+// O = Object, W = Where: a record is changed just when the object's primary key and the where condition both match
 // A zero primary key gets an error, the same as in UpdatesO
+// No error comes back when no row matches, use UpdatesOWE to find out
 // Take care with OR conditions, the same as in GORM: db.Where(a).Or(b) becomes a OR b AND id = 1 and changes more rows
-// Group them in where: db.Scopes(cls.Name.Qx("=?", "a").OR(cls.Name.Qx("=?", "b")).Scope())
-// The reason this stays the same as GORM is written at UpdatesC of GormWrap
+// Group them in where: db.Scopes(gormcnm.Qx(cls.Name.Eq("a")).OR(gormcnm.Qx(cls.Name.Eq("b"))).Scope())
+// The reason this stays the same as GORM is written at UpdatesOW of GormWrap
 //
-// UpdatesC 使用组合条件更新对象：object 的主键加上 where 子句
-// C = Combined，同时使用 object 主键和 where 条件进行精确定位
+// UpdatesOW 使用组合条件更新对象：object 的主键加上 where 子句
+// O = Object，W = Where，object 的主键和 where 条件都符合才会更新
 // 主键为零值时返回错误，跟 UpdatesO 一样
+// 没有匹配到任何行时不报错，要知道有没有更新到，用 UpdatesOWE
 // 使用“或者”条件时要留意，跟 GORM 一样：db.Where(a).Or(b) 会变成 a OR b AND id = 1，改到更多行
-// 需要在 where 里自己括成一组：db.Scopes(cls.Name.Qx("=?", "a").OR(cls.Name.Qx("=?", "b")).Scope())
-// 保持跟 GORM 一样的缘由，写在 GormWrap 的 UpdatesC 上
-func (repo *GormRepo[MOD, CLS]) UpdatesC(object *MOD, where func(db *gorm.DB, cls CLS) *gorm.DB, newValues func(cls CLS) gormcnm.ColumnValueMap) error {
-	return repo.Gorm().UpdatesC(object, where, newValues).Error
+// 需要在 where 里自己括成一组：db.Scopes(gormcnm.Qx(cls.Name.Eq("a")).OR(gormcnm.Qx(cls.Name.Eq("b"))).Scope())
+// 保持跟 GORM 一样的缘由，写在 GormWrap 的 UpdatesOW 上
+func (repo *GormRepo[MOD, CLS]) UpdatesOW(object *MOD, where func(db *gorm.DB, cls CLS) *gorm.DB, newValues func(cls CLS) gormcnm.ColumnValueMap) error {
+	return repo.Gorm().UpdatesOW(object, where, newValues).Error
 }
 
 // Invoke executes a custom operation using the database connection and column definitions
@@ -416,8 +435,8 @@ func (repo *GormRepo[MOD, CLS]) Invoke(run func(db *gorm.DB, cls CLS) *gorm.DB) 
 //
 // Create 向数据库插入一条新记录
 // 创建后记录的主键将被填充
-func (repo *GormRepo[MOD, CLS]) Create(one *MOD) error {
-	if err := repo.db.Create(one).Error; err != nil {
+func (repo *GormRepo[MOD, CLS]) Create(object *MOD) error {
+	if err := repo.db.Create(object).Error; err != nil {
 		return err
 	}
 	return nil
@@ -432,8 +451,8 @@ func (repo *GormRepo[MOD, CLS]) Create(one *MOD) error {
 // 创建后所有记录的主键将被填充
 // 参数是切片的地址，跟 GORM 的 db.Create(&users) 一致：搭配 clause.Returning 时 GORM 会把切片改写成数据库返回的记录，
 // 例如再配上 OnConflict DoNothing，切片就缩成实际插入的那几条
-func (repo *GormRepo[MOD, CLS]) Creates(ones *[]*MOD) error {
-	if err := repo.db.Create(ones).Error; err != nil {
+func (repo *GormRepo[MOD, CLS]) Creates(objects *[]*MOD) error {
+	if err := repo.db.Create(objects).Error; err != nil {
 		return err
 	}
 	return nil
@@ -450,19 +469,19 @@ func (repo *GormRepo[MOD, CLS]) Creates(ones *[]*MOD) error {
 // 参数是切片本身，跟 GORM 一致，切片长度不变
 // OnConflict DoNothing 搭配 clause.Returning 时，GORM 把实际插入的记录从每批的开头依次写回，后面的位置保持原样，
 // 同一条记录可能出现两次：这时不要再读这个切片，要拿到实际插入的记录请用 Creates
-func (repo *GormRepo[MOD, CLS]) CreateInBatches(ones []*MOD, batchSize int) error {
-	return repo.Gorm().CreateInBatches(ones, batchSize).Error
+func (repo *GormRepo[MOD, CLS]) CreateInBatches(objects []*MOD, batchSize int) error {
+	return repo.Gorm().CreateInBatches(objects, batchSize).Error
 }
 
 // Save inserts a record with a zero primary key; otherwise it attempts an update
 // With no explicit Select, an update affecting zero rows falls back to an insert unless it fails
-// A PK conflict on that insert can update a record outside the WHERE conditions. Use UpdatesC to enforce those conditions.
+// A PK conflict on that insert can update a record outside the WHERE conditions. Use UpdatesOW to enforce those conditions.
 //
 // Save 在主键为零值时创建记录，否则尝试更新记录
 // 未显式指定 Select 时，更新未报错且影响零行会回退为创建记录
-// 回退时遇到主键冲突，可能更新 WHERE 范围外的记录。需要限制更新范围时用 UpdatesC。
-func (repo *GormRepo[MOD, CLS]) Save(one *MOD) error {
-	if err := repo.db.Save(one).Error; err != nil {
+// 回退时遇到主键冲突，可能更新 WHERE 范围外的记录。需要限制更新范围时用 UpdatesOW。
+func (repo *GormRepo[MOD, CLS]) Save(object *MOD) error {
+	if err := repo.db.Save(object).Error; err != nil {
 		return err
 	}
 	return nil
@@ -475,8 +494,8 @@ func (repo *GormRepo[MOD, CLS]) Save(one *MOD) error {
 // Saves 通过 GORM 的批量创建流程保存切片中的记录
 // 未设置 ON CONFLICT 子句时，自动添加 OnConflict{UpdateAll: true}
 // 参数是切片的地址，跟 Creates 一致
-func (repo *GormRepo[MOD, CLS]) Saves(ones *[]*MOD) error {
-	if err := repo.db.Save(ones).Error; err != nil {
+func (repo *GormRepo[MOD, CLS]) Saves(objects *[]*MOD) error {
+	if err := repo.db.Save(objects).Error; err != nil {
 		return err
 	}
 	return nil
@@ -484,18 +503,22 @@ func (repo *GormRepo[MOD, CLS]) Saves(ones *[]*MOD) error {
 
 // Delete deletes the given record using its primary key
 // A primary key with each field at zero gets an error, check it with errors.Is(err, gorm.ErrPrimaryKeyRequired)
+// No error comes back when the record is not in the table, use DeleteE to find out
 //
 // Delete 使用主键删除给定记录
 // 主键全为零值时返回错误，用 errors.Is(err, gorm.ErrPrimaryKeyRequired) 判断
-func (repo *GormRepo[MOD, CLS]) Delete(one *MOD) error {
-	return repo.Gorm().Delete(one).Error
+// 表里没有这条记录时不报错，要知道有没有删到，用 DeleteE
+func (repo *GormRepo[MOD, CLS]) Delete(object *MOD) error {
+	return repo.Gorm().Delete(object).Error
 }
 
 // DeleteW deletes records matching the where condition
 // W = Where, uses where condition instead of object primary key
+// No error comes back when no row matches, use DeleteWE to find out
 //
 // DeleteW 删除符合 where 条件的记录
 // W = Where，使用 where 条件而不是对象主键
+// 没有匹配到任何行时不报错，要知道有没有删到，用 DeleteWE
 func (repo *GormRepo[MOD, CLS]) DeleteW(where func(db *gorm.DB, cls CLS) *gorm.DB) error {
 	// GORM Delete needs valid instance, not nil, otherwise gets ErrInvalidValue
 	// GORM Delete 需要有效实例，不能为 nil，否则报 ErrInvalidValue 错误
@@ -505,17 +528,19 @@ func (repo *GormRepo[MOD, CLS]) DeleteW(where func(db *gorm.DB, cls CLS) *gorm.D
 	return nil
 }
 
-// DeleteM deletes the given object subject to an extra where condition
-// M = Model + Where, combines object with where condition
-// Group OR conditions in where, see UpdatesC
+// DeleteOW deletes the given object subject to an extra where condition
+// O = Object, W = Where: the object is deleted just when it meets the where condition too
+// Group OR conditions in where, see UpdatesOW
 // The primary key gets the same check as in Delete
+// No error comes back when no row matches, use DeleteOWE to find out
 //
-// DeleteM 删除给定对象并附加 where 条件
-// M = Model + Where，组合对象和 where 条件
+// DeleteOW 删除给定对象并附加 where 条件
+// O = Object，W = Where，对象同时符合 where 条件才会删除
 // 主键的检查跟 Delete 一样
-// “或者”条件需要在 where 里自己括成一组，写法见 UpdatesC
-func (repo *GormRepo[MOD, CLS]) DeleteM(one *MOD, where func(db *gorm.DB, cls CLS) *gorm.DB) error {
-	return repo.Gorm().DeleteM(one, where).Error
+// 没有匹配到任何行时不报错，要知道有没有删到，用 DeleteOWE
+// “或者”条件需要在 where 里自己括成一组，写法见 UpdatesOW
+func (repo *GormRepo[MOD, CLS]) DeleteOW(object *MOD, where func(db *gorm.DB, cls CLS) *gorm.DB) error {
+	return repo.Gorm().DeleteOW(object, where).Error
 }
 
 // Unscoped disables soft-delete scope and returns a new GormRepo
@@ -540,11 +565,11 @@ func (repo *GormRepo[MOD, CLS]) Clauses(clauses ...clause.Expression) *GormRepo[
 
 // Clause adds a clause built from column definitions and returns a new GormRepo
 // Enables type-safe clause construction using column names
-// Example: repo.Clause(func(cls) clause.Expression { return clause.OnConflict{Columns: []clause.Column{{Name: cls.ID.Name()}}} }).Create(&record)
+// Example: repo.Clause(func(cls) clause.Expression { return clause.OnConflict{Columns: cls.ClauseColumns(cls.ID)} }).Create(&record)
 //
 // Clause 使用列定义构建子句并返回新的 GormRepo
 // 支持使用列名进行类型安全的子句构建
-// 示例：repo.Clause(func(cls) clause.Expression { return clause.OnConflict{Columns: []clause.Column{{Name: cls.ID.Name()}}} }).Create(&record)
+// 示例：repo.Clause(func(cls) clause.Expression { return clause.OnConflict{Columns: cls.ClauseColumns(cls.ID)} }).Create(&record)
 func (repo *GormRepo[MOD, CLS]) Clause(clauseFunc func(cls CLS) clause.Expression) *GormRepo[MOD, CLS] {
 	return repo.Clauses(clauseFunc(repo.cls))
 }
